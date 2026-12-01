@@ -77,6 +77,8 @@ public final class TaskContextProjection {
             }
         }
         boolean visible = lastFull >= 0;
+        boolean expRewrite =
+                "baseline".equals(System.getProperty("agentscope.exp.todoMode", "baseline"));
         position = 0;
         for (Msg message : input) {
             if (message.getMetadata() != null
@@ -88,7 +90,8 @@ public final class TaskContextProjection {
             List<ContentBlock> blocks = new ArrayList<>();
             boolean changed = false;
             for (var block : message.getContent()) {
-                if (block instanceof ToolResultBlock result
+                if (expRewrite
+                        && block instanceof ToolResultBlock result
                         && tracked(result)
                         && "full".equals(result.getMetadata().get("context.representation"))
                         && position != lastFull) {

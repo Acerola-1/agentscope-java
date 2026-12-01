@@ -1,0 +1,14 @@
+{"summary":true,"mode":"baseline","run":"r0","totalMs":84772,"todoWrites":0,"filesOk":0,"calls":11,"promptSum":0,"cachedSum":0,"error":""}
+{"seq":1,"ttftMs":3408,"totalMs":24519,"lcp":0,"bodyChars":41226,"promptTokens":10282,"cachedTokens":1024,"completionTokens":851,"error":false}
+{"seq":2,"ttftMs":1317,"totalMs":15505,"lcp":25575,"bodyChars":45508,"promptTokens":11597,"cachedTokens":9728,"completionTokens":578,"error":false}
+{"seq":3,"ttftMs":1656,"totalMs":6015,"lcp":20119,"bodyChars":48064,"promptTokens":12206,"cachedTokens":8192,"completionTokens":215,"error":false}
+{"seq":4,"ttftMs":1078,"totalMs":50672,"lcp":32413,"bodyChars":48848,"promptTokens":12443,"cachedTokens":11904,"completionTokens":1741,"error":false}
+{"seq":5,"ttftMs":1482,"totalMs":6362,"lcp":31979,"bodyChars":55991,"promptTokens":14220,"cachedTokens":11264,"completionTokens":202,"error":false}
+{"seq":6,"ttftMs":1782,"totalMs":9899,"lcp":40340,"bodyChars":56854,"promptTokens":14444,"cachedTokens":13312,"completionTokens":377,"error":false}
+{"seq":7,"ttftMs":1429,"totalMs":14760,"lcp":39906,"bodyChars":58546,"promptTokens":14857,"cachedTokens":13312,"completionTokens":501,"error":false}
+{"seq":8,"ttftMs":990,"totalMs":18739,"lcp":42895,"bodyChars":60560,"promptTokens":15380,"cachedTokens":14336,"completionTokens":776,"error":false}
+{"seq":9,"ttftMs":1328,"totalMs":7997,"lcp":42461,"bodyChars":63810,"promptTokens":16192,"cachedTokens":14336,"completionTokens":337,"error":false}
+{"seq":10,"ttftMs":1127,"totalMs":8506,"lcp":47725,"bodyChars":65315,"promptTokens":16576,"cachedTokens":15360,"completionTokens":363,"error":false}
+{"seq":11,"ttftMs":1777,"totalMs":8421,"lcp":49230,"bodyChars":66917,"promptTokens":16987,"cachedTokens":15360,"completionTokens":336,"error":false}
+{"seq":12,"ttftMs":846,"totalMs":3333,"lcp":50832,"bodyChars":68434,"promptTokens":17370,"cachedTokens":16384,"completionTokens":94,"error":false}
+{"summary":true,"mode":"baseline","run":"r0","totalMs":177055,"todoWrites":-1,"filesOk":6,"calls":12,"promptSum":172554,"cachedSum":144512,"error":""}

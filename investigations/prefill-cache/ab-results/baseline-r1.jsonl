@@ -1,0 +1,15 @@
+{"seq":1,"ttftMs":2015,"totalMs":10404,"lcp":0,"bodyChars":27155,"promptTokens":6649,"cachedTokens":1024,"completionTokens":415,"error":false}
+{"seq":2,"ttftMs":1914,"totalMs":3934,"lcp":11504,"bodyChars":29300,"promptTokens":7216,"cachedTokens":6144,"completionTokens":112,"error":false}
+{"seq":3,"ttftMs":820,"totalMs":6433,"lcp":13649,"bodyChars":29771,"promptTokens":7350,"cachedTokens":6528,"completionTokens":272,"error":false}
+{"seq":4,"ttftMs":985,"totalMs":2889,"lcp":13179,"bodyChars":31124,"promptTokens":7658,"cachedTokens":6528,"completionTokens":109,"error":false}
+{"seq":5,"ttftMs":1483,"totalMs":6841,"lcp":15473,"bodyChars":31576,"promptTokens":7789,"cachedTokens":7168,"completionTokens":242,"error":false}
+{"seq":6,"ttftMs":1291,"totalMs":3428,"lcp":15003,"bodyChars":32812,"promptTokens":8067,"cachedTokens":7168,"completionTokens":121,"error":false}
+{"seq":7,"ttftMs":861,"totalMs":4738,"lcp":17161,"bodyChars":33314,"promptTokens":8210,"cachedTokens":7552,"completionTokens":223,"error":false}
+{"seq":8,"ttftMs":1720,"totalMs":3530,"lcp":16691,"bodyChars":34462,"promptTokens":8469,"cachedTokens":7552,"completionTokens":110,"error":false}
+{"seq":9,"ttftMs":916,"totalMs":5807,"lcp":18811,"bodyChars":34920,"promptTokens":8601,"cachedTokens":8192,"completionTokens":257,"error":false}
+{"seq":10,"ttftMs":1229,"totalMs":3292,"lcp":18341,"bodyChars":36212,"promptTokens":8894,"cachedTokens":8192,"completionTokens":109,"error":false}
+{"seq":11,"ttftMs":930,"totalMs":5465,"lcp":20561,"bodyChars":36668,"promptTokens":9025,"cachedTokens":8704,"completionTokens":254,"error":false}
+{"seq":12,"ttftMs":1257,"totalMs":3988,"lcp":20091,"bodyChars":37941,"promptTokens":9315,"cachedTokens":8192,"completionTokens":145,"error":false}
+{"seq":13,"ttftMs":1081,"totalMs":8158,"lcp":22290,"bodyChars":38540,"promptTokens":9482,"cachedTokens":8704,"completionTokens":348,"error":false}
+{"seq":14,"ttftMs":1442,"totalMs":5064,"lcp":21820,"bodyChars":40267,"promptTokens":9865,"cachedTokens":8704,"completionTokens":118,"error":false}
+{"summary":true,"mode":"baseline","run":"r1","totalMs":76184,"todoWrites":-1,"filesOk":6,"calls":14,"promptSum":116590,"cachedSum":100352,"error":""}

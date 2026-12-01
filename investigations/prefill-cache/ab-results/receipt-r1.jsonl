@@ -1,0 +1,16 @@
+{"seq":1,"ttftMs":2208,"totalMs":12292,"lcp":0,"bodyChars":27156,"promptTokens":6649,"cachedTokens":4096,"completionTokens":476,"error":false}
+{"seq":2,"ttftMs":1488,"totalMs":2618,"lcp":11506,"bodyChars":29704,"promptTokens":7326,"cachedTokens":6144,"completionTokens":55,"error":false}
+{"seq":3,"ttftMs":1084,"totalMs":4957,"lcp":13519,"bodyChars":30084,"promptTokens":7403,"cachedTokens":6528,"completionTokens":223,"error":false}
+{"seq":4,"ttftMs":1587,"totalMs":4415,"lcp":13899,"bodyChars":31181,"promptTokens":7664,"cachedTokens":6528,"completionTokens":104,"error":false}
+{"seq":5,"ttftMs":1801,"totalMs":6196,"lcp":14996,"bodyChars":31785,"promptTokens":7790,"cachedTokens":7168,"completionTokens":230,"error":false}
+{"seq":6,"ttftMs":1236,"totalMs":2270,"lcp":15600,"bodyChars":32917,"promptTokens":8058,"cachedTokens":7168,"completionTokens":56,"error":false}
+{"seq":7,"ttftMs":903,"totalMs":4819,"lcp":16732,"bodyChars":33303,"promptTokens":8136,"cachedTokens":7552,"completionTokens":221,"error":false}
+{"seq":8,"ttftMs":1223,"totalMs":3646,"lcp":17118,"bodyChars":34389,"promptTokens":8395,"cachedTokens":7552,"completionTokens":113,"error":false}
+{"seq":9,"ttftMs":847,"totalMs":4646,"lcp":18204,"bodyChars":35009,"promptTokens":8530,"cachedTokens":7552,"completionTokens":221,"error":false}
+{"seq":10,"ttftMs":1308,"totalMs":2870,"lcp":18824,"bodyChars":36097,"promptTokens":8789,"cachedTokens":8192,"completionTokens":85,"error":false}
+{"seq":11,"ttftMs":1218,"totalMs":5302,"lcp":19912,"bodyChars":36589,"promptTokens":8896,"cachedTokens":8192,"completionTokens":227,"error":false}
+{"seq":12,"ttftMs":1073,"totalMs":2491,"lcp":20404,"bodyChars":37708,"promptTokens":9161,"cachedTokens":8192,"completionTokens":77,"error":false}
+{"seq":13,"ttftMs":933,"totalMs":6393,"lcp":21523,"bodyChars":38180,"promptTokens":9260,"cachedTokens":8704,"completionTokens":291,"error":false}
+{"seq":14,"ttftMs":1273,"totalMs":5471,"lcp":21995,"bodyChars":39604,"promptTokens":9588,"cachedTokens":8704,"completionTokens":199,"error":false}
+{"seq":15,"ttftMs":2160,"totalMs":4612,"lcp":23419,"bodyChars":40583,"promptTokens":9872,"cachedTokens":9216,"completionTokens":113,"error":false}
+{"summary":true,"mode":"receipt","run":"r1","totalMs":89576,"todoWrites":-1,"filesOk":6,"calls":15,"promptSum":125517,"cachedSum":111488,"error":""}

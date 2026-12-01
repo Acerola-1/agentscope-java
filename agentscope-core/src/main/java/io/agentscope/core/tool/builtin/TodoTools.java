@@ -174,6 +174,28 @@ public class TodoTools {
 
         ctx.replaceTasks(rebuilt, snapshot.getRevision());
 
+        if ("receipt".equals(System.getProperty("agentscope.exp.todoMode", "baseline"))) {
+            long open =
+                    rebuilt.stream().filter(t -> t.getState() != Task.State.COMPLETED).count();
+            return ToolResultBlock.of(
+                            TextBlock.builder()
+                                    .text(
+                                            "Todo list updated (revision "
+                                                    + ctx.getRevision()
+                                                    + "; "
+                                                    + open
+                                                    + " open). Current list is projected in"
+                                                    + " <TASK_STATE>.")
+                                    .build(),
+                            Map.of(
+                                    "context.state_key",
+                                    "tasksContext",
+                                    "context.state_revision",
+                                    ctx.getRevision(),
+                                    "context.representation",
+                                    "receipt"))
+                    .withState(ToolResultState.SUCCESS);
+        }
         return ToolResultBlock.of(
                         TextBlock.builder().text(render(rebuilt)).build(),
                         Map.of(
