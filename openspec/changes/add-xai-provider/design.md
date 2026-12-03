@@ -2,11 +2,11 @@
 
 ## Context
 
-See proposal.md — Why. The Java OpenAI-compatible stack (`OpenAIChatModel` + `OpenAIChatFormatter` + `OpenAIClient`) already handles every chat field xAI's REST endpoint exposes. Four compat providers (DeepSeek, Kimi, GLM, MiniMax) follow an identical pattern: SPI class with prefix/env/default-baseUrl, delegating to `OpenAIChatModel.builder()`. The xAI provider is the fifth instance of this pattern.
+See proposal.md for the motivation. The xAI provider follows the existing DeepSeek, Kimi, GLM, and MiniMax SPI pattern. It configures a prefix, an environment variable, and a default base URL, then delegates to `OpenAIChatModel.builder()`. The [official Chat Completions reference](https://docs.grok.com/developers/rest-api-reference/inference/chat-completions) describes the OpenAI-compatible interface. The live smoke below records the scenarios observed on the official endpoint.
 
 Core `XAICredential` remains unchanged (throws on `getChatModelClass()`), consistent with `DeepSeekCredential` and `KimiCredential` which also throw despite having working providers in extensions.
 
-xAI 官方已将 Chat Completions 标为 deprecated（推荐 Responses API）。本 change 有意选择 Chat Completions 最小兼容路线：现有 Java 栈完整覆盖，Responses API 适配是独立后续工作。
+xAI 官方已将 Chat Completions 标为 deprecated（推荐 Responses API）。本 change 复用现有 Java Chat Completions 栈，Responses API 适配是独立后续工作。
 
 ## Goals / Non-Goals
 
@@ -34,22 +34,23 @@ Follows existing `compat/deepseek`, `compat/kimi`, `compat/glm`, `compat/minimax
 Alternative considered: standalone `agentscope-extensions-model-xai` module. Rejected — adds POM/BOM/distribution/shade-sync overhead for a single class that reuses the OpenAI stack entirely.
 
 ### D2: Reuse OpenAIChatFormatter, no subclass
-Python xAI formatter outputs protobuf for gRPC; the REST endpoint accepts standard OpenAI JSON. Java's existing formatter already handles reasoning_content, reasoning_details, tool_calls fragments, tool results, images, and usage. No xAI-specific transformation needed.
+The Python xAI formatter produces protobuf for gRPC. This provider uses the existing Java formatter to serialize OpenAI-style JSON for Chat Completions and parse the response. The offline fixtures exercise the Java mapping. The live smoke records the observed xAI response fields.
 
-Alternative considered: XAIFormatter overriding `supportsStrict()` to false. Rejected — no evidence xAI rejects strict; keep true (OpenAI default) and let live smoke verify.
+The provider keeps the OpenAI formatter's strict-schema support. The official endpoint accepted the strict schema in the tested model and scenarios below.
 
-### D3: nativeStructuredOutput=true（乐观，需验证）
-xAI 官方 Structured Outputs 文档主要描述 Responses API 的 `text.format`，不能直接证明 legacy Chat Completions 支持 `response_format=json_schema`。乐观设 true，但 live smoke 必须覆盖：
-1. 单独 json_schema response_format；
-2. json_schema + tools 同时存在；
-3. named tool_choice。
+### D3: nativeStructuredOutput=true
+xAI 官方 Structured Outputs 文档主要描述 Responses API 的 `text.format`。Chat Completions 的 live smoke 检查以下场景。
 
-注意：`nativeStructuredOutput=true` 会让 `supportsNativeStructuredOutputWithTools()` 默认也为 true（ChatModelBase.java:57-62），风险不只是单独结构化输出。
+1. 单独发送 `response_format=json_schema`。
+2. 同时发送 `json_schema` 和 `tools`。
+3. 指定 named `tool_choice`。
 
-若 live smoke 无法执行，必须明确保留验证缺口，不能将 REST 兼容性写成已证实事实。若验证失败，flip to false 是一行跟进。
+`nativeStructuredOutput=true` 时，`supportsNativeStructuredOutputWithTools()` 默认也为 true（ChatModelBase.java:57-62）。
+
+实测通过的模型和剩余验证范围见下文。其他模型和代理的能力仍取决于各自的端点行为。
 
 ### D4: supportsToolChoiceSpecific 条件化
-官方默认地址 (`https://api.x.ai/v1`) → true（官方 Function Calling 文档明确支持 named function choice）。
+官方默认地址 (`https://api.x.ai/v1`) → true。下文记录了一个模型在官方端点接受 named function choice 的实测结果。
 自定义 baseUrl → false（保守降级，与 OpenAIModelProvider.java:68-76、DeepSeekModelProvider.java:68-76 一致）。
 advanced option `supportsToolChoiceSpecific` 可显式覆盖。
 
@@ -61,7 +62,7 @@ Provider 不额外处理 context window。`OpenAIChatModel.Builder.build()` 已�
 ### D6: Env variable `XAI_API_KEY`
 Matches Python credential naming and xAI official docs. No fallback to `OPENAI_API_KEY` — avoids accidental cross-provider key leakage.
 
-测试中 env fallback 使用 `GLMModelProvider.resolveApiKey(context, Function<String,String>)` 注入模式（GLMModelProvider.java:123-128），不修改真实进程环境变量。
+显式 key 有效时直接使用。缺失或空白时才查询环境变量。测试通过 `Function<String,String>` 注入环境查询，覆盖回退和缺 key 异常。
 
 ### D7: Test strategy — fake HttpTransport
 Follow `KimiModelProviderTest.CapturingTransport` pattern: implement `HttpTransport` interface, capture `HttpRequest`, return canned `HttpResponse` / SSE `Flux<String>`. Covers request body assertions, streaming assembly, error mapping, and cancellation without MockWebServer or network.
@@ -74,24 +75,20 @@ Follow `KimiModelProviderTest.CapturingTransport` pattern: implement `HttpTransp
 
 ## Risks / Trade-offs
 
-- [xAI REST may reject json_schema or json_schema+tools] → Mitigation: live smoke 作为 tracked 完成门槛覆盖三种场景。若无法执行则明确标记缺口。nativeStructuredOutput 是 builder flag，flip to false 是一行跟进。
-- [nativeStructuredOutputWithTools 联动风险] → Mitigation: live smoke 必须覆盖 tools+json_schema 组合，不能只测单独 json_schema。
+- [模型之间的结构化输出行为可能不同] → 单独 schema 和 schema + tools 续轮均已在一个模型上验证。调用方可通过 advanced option 覆盖结构化输出 flags。
 - [自定义 baseUrl 代理可能不支持 named tool_choice] → Mitigation: 条件化降级 false，与 OpenAI/DeepSeek provider 一致。
-- [xAI REST streaming may not include tool_call deltas (SDK doesn't)] → Mitigation: Java parser already handles both fragmented and complete tool_calls in chunks.
-- [Usage field naming差异] → Mitigation: Java parser reads OpenAI-standard field names. Live smoke confirms actual REST shape.
+- [流式 tool_call delta 形状可能随模型而异] → 离线 parser 测试覆盖分片和完整 tool calls。此次 live smoke 观察到完整的 function call delta。
 - [#2269 precedent: maintainer declined new core credential] → Mitigation: this change touches only extensions, no core credential modification.
 - [Chat Completions deprecated by xAI] → 有意取舍：最小兼容路线复用现有栈，Responses API 适配独立后续。
 
-## Open Questions
+## Live smoke 与验证缺口
 
-（已全部关闭。官方文档确认：named tool_choice 支持、stream_options.include_usage=true 支持。reasoning_content 在 SSE delta 中的行为影响测试 fixture 但不影响 provider 代码——parser 已处理两种形状。）
+2026-12-03，直接请求官方 `https://api.x.ai/v1/chat/completions`，模型为 `grok-4.20-0309-non-reasoning`。四次请求均返回 HTTP 200。
 
-## 验证缺口（2026-12-03 标记）
+1. 单独发送 strict `response_format=json_schema`，返回符合 schema 的 JSON。
+2. 同时发送同一 schema 和 `tools`，返回 function call。用 `role=tool` 和对应的 `tool_call_id` 回传结果，下一轮返回符合 schema 的 JSON。
+3. 在流式请求中指定 named `tool_choice` 并设置 `stream_options.include_usage=true`，收到工具调用 delta、独立的末尾 usage chunk 和 `[DONE]`。
 
-Live smoke（task 4.1）尚未执行，无可用 XAI_API_KEY。以下能力声明为**乐观假设，未经真实端点证实**：
+实际 usage 字段包括 `prompt_tokens`、`completion_tokens`、`prompt_tokens_details.cached_tokens` 和 `completion_tokens_details.reasoning_tokens`。本次使用非推理模型，`reasoning_tokens` 为 0。
 
-1. `response_format=json_schema` 在 Chat Completions 端点可用（官方 Structured Outputs 文档主要描述 Responses API）。
-2. `json_schema + tools` 组合可用（nativeStructuredOutputWithTools 联动）。
-3. named `tool_choice` 在自定义代理端点可用（官方端点已确认，代理未验证）。
-
-nativeStructuredOutput=true 和 supportsToolChoiceSpecific=true（官方端点）保持乐观设置。若后续 live smoke 失败，flip to false 是一行跟进。不得将上述 REST 兼容性写成已证实事实。
+待验证范围包括 `grok-4.7`、真实 `reasoning_content`、自定义代理和 Java 到真实端点的端到端调用。默认 flags 保留为 provider 配置，真实端点证据仅覆盖上述模型和请求。

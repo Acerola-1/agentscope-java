@@ -19,7 +19,7 @@
 
 ## 4. Live smoke 验证门槛
 
-- [x] 4.1 对真实 `https://api.x.ai/v1/chat/completions` 执行三项验证（需用户授权和 XAI_API_KEY）— 无可用密钥，已在 design.md「验证缺口」节明确标记三项乐观假设未经证实：(a) 单独 response_format=json_schema；(b) json_schema + tools 同时存在；(c) named tool_choice `{"type":"function","function":{"name":"..."}}`。记录实际响应形状（reasoning_content、usage 字段名、stream_options.include_usage 接受情况）。若任一失败，调整 nativeStructuredOutput 或 supportsToolChoiceSpecific 并补回归测试。若无法执行 live smoke，在 design.md 明确标记验证缺口，不得将 REST 兼容性写成已证实事实。
+- [x] 4.1 在官方 Chat Completions 端点用 `grok-4.20-0309-non-reasoning` 验证单独的 strict JSON schema、schema + tools 及工具结果续轮、流式 named tool choice 和末尾 usage。实测响应和剩余验证范围已记录在 design.md「Live smoke 与验证缺口」。
 
 ## Workflow follow-up
 

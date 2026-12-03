@@ -17,9 +17,11 @@ package io.agentscope.extensions.model.openai.compat.xai;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -34,6 +36,8 @@ import io.agentscope.core.model.ChatResponse;
 import io.agentscope.core.model.GenerateOptions;
 import io.agentscope.core.model.Model;
 import io.agentscope.core.model.ModelCreationContext;
+import io.agentscope.core.model.ModelException;
+import io.agentscope.core.model.ModelHttpException;
 import io.agentscope.core.model.ModelRegistry;
 import io.agentscope.core.model.ToolChoice;
 import io.agentscope.core.model.ToolSchema;
@@ -44,8 +48,10 @@ import io.agentscope.extensions.model.openai.OpenAIChatModel;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import reactor.core.publisher.Flux;
@@ -55,6 +61,11 @@ class XAIModelProviderTest {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final String TEST_KEY = "test-xai-key";
+    private static final String TEXT_DELTA =
+            """
+            {"id":"xai-s1","object":"chat.completion.chunk",\
+            "choices":[{"index":0,"delta":{"content":"Hello"},"finish_reason":null}]}
+            """;
 
     @AfterEach
     void tearDown() {
@@ -93,15 +104,13 @@ class XAIModelProviderTest {
     @Test
     void createWithoutApiKeyThrowsIllegalStateException() {
         XAIModelProvider provider = new XAIModelProvider();
-        Function<String, String> emptyEnv = k -> null;
-
-        String apiKey = XAIModelProvider.resolveApiKey(ModelCreationContext.empty(), emptyEnv);
-        assertEquals(null, apiKey);
 
         IllegalStateException ex =
                 assertThrows(
                         IllegalStateException.class,
-                        () -> provider.create("xai:grok-4.7", ModelCreationContext.empty()));
+                        () ->
+                                provider.create(
+                                        "xai:grok-4.7", ModelCreationContext.empty(), k -> null));
         assertTrue(ex.getMessage().contains("XAI_API_KEY"));
     }
 
@@ -115,8 +124,8 @@ class XAIModelProviderTest {
     }
 
     @Test
-    void contextApiKeyTakesPrecedenceOverEnv() {
-        Function<String, String> fakeEnv = k -> "env-key";
+    void contextApiKeySkipsEnvLookup() {
+        Function<String, String> fakeEnv = k -> fail("Unexpected environment lookup: " + k);
         ModelCreationContext context = ModelCreationContext.builder().apiKey("context-key").build();
 
         String resolved = XAIModelProvider.resolveApiKey(context, fakeEnv);
@@ -136,7 +145,18 @@ class XAIModelProviderTest {
 
     @Test
     void defaultBaseUrlIsOfficial() {
-        assertEquals("https://api.x.ai/v1", XAIModelProvider.DEFAULT_BASE_URL);
+        CapturingTransport transport = new CapturingTransport();
+        ModelCreationContext context =
+                ModelCreationContext.builder()
+                        .apiKey(TEST_KEY)
+                        .component(HttpTransport.class, transport)
+                        .build();
+
+        new XAIModelProvider()
+                .create("xai:grok-4.7", context).stream(userMessages(), null, null)
+                        .blockLast(Duration.ofSeconds(5));
+
+        assertEquals("https://api.x.ai/v1/chat/completions", transport.request.getUrl());
     }
 
     @Test
@@ -154,7 +174,25 @@ class XAIModelProviderTest {
                 (OpenAIChatModel) new XAIModelProvider().create("xai:grok-4.7", context);
         model.stream(userMessages(), null, null).blockLast();
 
-        assertTrue(transport.request.getUrl().startsWith("https://proxy.example.com/v1"));
+        assertEquals("https://proxy.example.com/v1/chat/completions", transport.request.getUrl());
+    }
+
+    @Test
+    void customEndpointPathOverridesDefault() {
+        CapturingTransport transport = new CapturingTransport();
+        ModelCreationContext context =
+                ModelCreationContext.builder()
+                        .apiKey(TEST_KEY)
+                        .baseUrl("https://proxy.example.com/v1")
+                        .endpointPath("/custom/completions")
+                        .component(HttpTransport.class, transport)
+                        .build();
+
+        new XAIModelProvider()
+                .create("xai:grok-4.7", context).stream(userMessages(), null, null)
+                        .blockLast(Duration.ofSeconds(5));
+
+        assertEquals("https://proxy.example.com/v1/custom/completions", transport.request.getUrl());
     }
 
     @Test
@@ -172,6 +210,7 @@ class XAIModelProviderTest {
 
         Map<String, Object> body = parseBody(transport.request.getBody());
         assertEquals(true, body.get("stream"));
+        assertEquals(Map.of("include_usage", true), body.get("stream_options"));
     }
 
     @Test
@@ -224,6 +263,7 @@ class XAIModelProviderTest {
                         .build();
         Model model = new XAIModelProvider().create("xai:grok-4.7", context);
         assertFalse(model.supportsToolChoiceSpecific());
+        assertTrue(model.supportsNativeStructuredOutput());
     }
 
     @Test
@@ -311,12 +351,9 @@ class XAIModelProviderTest {
         model.stream(userMessages(), tools, options).blockLast();
 
         Map<String, Object> body = parseBody(transport.request.getBody());
-        @SuppressWarnings("unchecked")
-        Map<String, Object> toolChoice = (Map<String, Object>) body.get("tool_choice");
-        assertEquals("function", toolChoice.get("type"));
-        @SuppressWarnings("unchecked")
-        Map<String, Object> function = (Map<String, Object>) toolChoice.get("function");
-        assertEquals("get_weather", function.get("name"));
+        assertEquals(
+                Map.of("type", "function", "function", Map.of("name", "get_weather")),
+                body.get("tool_choice"));
     }
 
     @Test
@@ -340,6 +377,7 @@ class XAIModelProviderTest {
         Map<String, Object> jsonSchema = (Map<String, Object>) rf.get("json_schema");
         assertEquals("test_schema", jsonSchema.get("name"));
         assertEquals(true, jsonSchema.get("strict"));
+        assertEquals(schema, jsonSchema.get("schema"));
     }
 
     @Test
@@ -411,9 +449,31 @@ class XAIModelProviderTest {
         assertNotNull(response);
         assertEquals("xai-resp-1", response.getId());
         assertEquals("tool_calls", response.getFinishReason());
-        assertTrue(response.getContent().stream().anyMatch(b -> b instanceof ThinkingBlock));
-        assertTrue(response.getContent().stream().anyMatch(b -> b instanceof TextBlock));
-        assertTrue(response.getContent().stream().anyMatch(b -> b instanceof ToolUseBlock));
+        assertEquals(
+                "Let me think...",
+                response.getContent().stream()
+                        .filter(ThinkingBlock.class::isInstance)
+                        .map(ThinkingBlock.class::cast)
+                        .findFirst()
+                        .orElseThrow()
+                        .getThinking());
+        assertEquals(
+                "The answer is 42.",
+                response.getContent().stream()
+                        .filter(TextBlock.class::isInstance)
+                        .map(TextBlock.class::cast)
+                        .findFirst()
+                        .orElseThrow()
+                        .getText());
+        ToolUseBlock toolCall =
+                response.getContent().stream()
+                        .filter(ToolUseBlock.class::isInstance)
+                        .map(ToolUseBlock.class::cast)
+                        .findFirst()
+                        .orElseThrow();
+        assertEquals("call-1", toolCall.getId());
+        assertEquals("get_weather", toolCall.getName());
+        assertEquals(Map.of("city", "NY"), toolCall.getInput());
         assertNotNull(response.getUsage());
         assertEquals(100, response.getUsage().getInputTokens());
         assertEquals(50, response.getUsage().getOutputTokens());
@@ -427,12 +487,14 @@ class XAIModelProviderTest {
     void streamingAssemblesDeltasAndFinalUsage() {
         Flux<String> sse =
                 Flux.just(
-                        "{\"id\":\"xai-s1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"Thinking\"},\"finish_reason\":null}]}",
-                        "{\"id\":\"xai-s1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hello\"},\"finish_reason\":null}]}",
-                        "{\"id\":\"xai-s1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\""
-                            + " world\"},\"finish_reason\":null}]}",
-                        "{\"id\":\"xai-s1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5,\"total_tokens\":15,\"completion_tokens_details\":{\"reasoning_tokens\":2}}}",
-                        "[DONE]");
+                                "{\"id\":\"xai-s1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"Thinking\"},\"finish_reason\":null}]}",
+                                TEXT_DELTA,
+                                "{\"id\":\"xai-s1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\""
+                                    + " world\"},\"finish_reason\":null}]}",
+                                "{\"id\":\"xai-s1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}",
+                                "{\"id\":\"xai-s1\",\"object\":\"chat.completion.chunk\",\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5,\"total_tokens\":15,\"completion_tokens_details\":{\"reasoning_tokens\":2}}}",
+                                "[DONE]")
+                        .concatWith(Flux.never());
         StreamingTransport transport = new StreamingTransport(sse);
         ModelCreationContext context =
                 ModelCreationContext.builder()
@@ -442,16 +504,25 @@ class XAIModelProviderTest {
 
         OpenAIChatModel model =
                 (OpenAIChatModel) new XAIModelProvider().create("xai:grok-4.7", context);
-        List<ChatResponse> responses =
-                model.stream(userMessages(), null, null).collectList().block();
-
-        assertNotNull(responses);
-        assertFalse(responses.isEmpty());
-        ChatResponse last = responses.get(responses.size() - 1);
-        assertNotNull(last.getUsage());
-        assertEquals(10, last.getUsage().getInputTokens());
-        assertEquals(5, last.getUsage().getOutputTokens());
-        assertEquals(2, last.getUsage().getReasoningTokens());
+        StepVerifier.create(model.stream(userMessages(), null, null).collectList())
+                .assertNext(
+                        responses -> {
+                            String text =
+                                    responses.stream()
+                                            .flatMap(response -> response.getContent().stream())
+                                            .filter(TextBlock.class::isInstance)
+                                            .map(TextBlock.class::cast)
+                                            .map(TextBlock::getText)
+                                            .collect(Collectors.joining());
+                            assertEquals("Hello world", text);
+                            ChatResponse last = responses.get(responses.size() - 1);
+                            assertNotNull(last.getUsage());
+                            assertEquals(10, last.getUsage().getInputTokens());
+                            assertEquals(5, last.getUsage().getOutputTokens());
+                            assertEquals(2, last.getUsage().getReasoningTokens());
+                        })
+                .expectComplete()
+                .verify(Duration.ofSeconds(5));
     }
 
     // --- tool result continuation ---
@@ -526,11 +597,7 @@ class XAIModelProviderTest {
 
                     @Override
                     public Flux<String> stream(HttpRequest request) {
-                        return Flux.error(
-                                new io.agentscope.core.model.transport.HttpTransportException(
-                                        "Rate limited",
-                                        429,
-                                        "{\"error\":{\"message\":\"Rate limited\"}}"));
+                        throw new UnsupportedOperationException("non-streaming only");
                     }
 
                     @Override
@@ -545,32 +612,28 @@ class XAIModelProviderTest {
                 (OpenAIChatModel) new XAIModelProvider().create("xai:grok-4.7", context);
 
         StepVerifier.create(model.stream(userMessages(), null, null))
-                .expectError()
+                .expectErrorSatisfies(
+                        error -> {
+                            ModelException modelError =
+                                    assertInstanceOf(ModelException.class, error);
+                            ModelHttpException httpError =
+                                    assertInstanceOf(
+                                            ModelHttpException.class, modelError.getCause());
+                            assertEquals(429, httpError.getStatusCode());
+                        })
                 .verify(Duration.ofSeconds(5));
     }
 
     // --- cancellation ---
 
     @Test
-    void cancellationPropagatesToTransport() {
-        AtomicBoolean closed = new AtomicBoolean(false);
+    void cancellationPropagatesToTransport() throws InterruptedException {
+        CountDownLatch transportCancelled = new CountDownLatch(1);
         HttpTransport slowTransport =
-                new HttpTransport() {
-                    @Override
-                    public HttpResponse execute(HttpRequest request) {
-                        throw new UnsupportedOperationException();
-                    }
-
-                    @Override
-                    public Flux<String> stream(HttpRequest request) {
-                        return Flux.<String>never().doOnCancel(() -> closed.set(true));
-                    }
-
-                    @Override
-                    public void close() {
-                        closed.set(true);
-                    }
-                };
+                new StreamingTransport(
+                        Flux.just(TEXT_DELTA)
+                                .concatWith(Flux.never())
+                                .doOnCancel(transportCancelled::countDown));
         ModelCreationContext context =
                 ModelCreationContext.builder()
                         .apiKey(TEST_KEY)
@@ -581,11 +644,11 @@ class XAIModelProviderTest {
                 (OpenAIChatModel) new XAIModelProvider().create("xai:grok-4.7", context);
 
         StepVerifier.create(model.stream(userMessages(), null, null))
-                .thenAwait(Duration.ofMillis(50))
+                .expectNextCount(1)
                 .thenCancel()
                 .verify(Duration.ofSeconds(5));
 
-        assertTrue(closed.get());
+        assertTrue(transportCancelled.await(5, TimeUnit.SECONDS));
     }
 
     // --- SPI resolve ---

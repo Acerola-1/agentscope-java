@@ -55,7 +55,7 @@ The provider SHALL set supportsToolChoiceSpecific=true when baseUrl equals the o
 - **THEN** supportsToolChoiceSpecific() SHALL return true
 
 ### Requirement: Structured output capability flag
-The provider SHALL set nativeStructuredOutput=true. This is an optimistic setting pending live smoke verification of json_schema and json_schema+tools on the Chat Completions endpoint.
+The provider SHALL set nativeStructuredOutput=true. Live smoke evidence for json_schema and json_schema with tools is scoped to the tested model and endpoint recorded in design.md.
 
 #### Scenario: ReActAgent uses native structured output
 - **WHEN** a ReActAgent requests structured output from the xAI model
@@ -77,14 +77,14 @@ The provider SHALL NOT override contextWindowSize. The existing OpenAIChatModel.
 - **THEN** the created model SHALL have contextWindowSize 128000 regardless of model name
 
 ### Requirement: Formatter reuse
-The provider SHALL use the standard OpenAIChatFormatter without subclassing. No xAI-specific message transformation is required because the REST endpoint accepts OpenAI-format JSON.
+The provider SHALL use the standard OpenAIChatFormatter without subclassing to serialize OpenAI-format JSON for Chat Completions.
 
 #### Scenario: Tool result continuation round request shape
 - **WHEN** a conversation history contains assistant tool_calls followed by tool-role results
 - **THEN** the formatter SHALL produce standard OpenAI messages with role=tool and tool_call_id in the captured request body
 
 ### Requirement: Offline test coverage
-The implementation SHALL include a provider test class using a fake HttpTransport that verifies request capture, capability flags, streaming and non-streaming response parsing, tool continuation, usage extraction, error propagation, cancellation, and SPI resolve without network access. Env fallback SHALL be tested via injected function, not real process environment modification.
+The implementation SHALL include a provider test class using a fake HttpTransport that verifies request capture, capability flags, streaming and non-streaming response parsing, tool continuation, usage extraction, error propagation, cancellation, and SPI resolve without network access. Tests for missing credentials and environment fallback SHALL supply an injected lookup function.
 
 #### Scenario: Request body capture
 - **WHEN** the test creates a model via the provider and sends a message with tools and tool_choice

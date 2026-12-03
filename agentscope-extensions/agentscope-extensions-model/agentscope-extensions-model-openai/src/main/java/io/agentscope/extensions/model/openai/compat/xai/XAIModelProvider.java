@@ -52,11 +52,15 @@ public final class XAIModelProvider implements ModelProvider {
 
     @Override
     public Model create(String modelId, ModelCreationContext context) {
+        return create(modelId, context, System::getenv);
+    }
+
+    Model create(String modelId, ModelCreationContext context, Function<String, String> env) {
         if (!supports(modelId)) {
             throw new IllegalArgumentException("Unsupported xAI model id: " + modelId);
         }
 
-        String apiKey = resolveApiKey(context, System::getenv);
+        String apiKey = resolveApiKey(context, env);
         if (apiKey == null) {
             throw new IllegalStateException(
                     "Environment variable XAI_API_KEY is required to auto-create model: "
@@ -82,6 +86,7 @@ public final class XAIModelProvider implements ModelProvider {
     }
 
     static String resolveApiKey(ModelCreationContext context, Function<String, String> env) {
-        return firstNonBlank(context.getApiKey(), env.apply("XAI_API_KEY"));
+        String apiKey = trimToNull(context.getApiKey());
+        return apiKey != null ? apiKey : trimToNull(env.apply("XAI_API_KEY"));
     }
 }

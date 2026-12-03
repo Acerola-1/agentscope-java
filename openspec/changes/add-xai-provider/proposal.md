@@ -2,15 +2,15 @@
 
 ## Why
 
-Python upstream 已通过 xai_sdk gRPC 客户端支持 xAI/Grok 聊天（文本、流式、reasoning、工具调用、usage）。Java 侧 `XAICredential` 自 v2 合并以来一直是占位符（`getChatModelClass()` 抛异常），无 SPI provider、无集成文档。用户必须手动拼装 `OpenAIChatModel.builder().baseUrl(...)` 才能接入 xAI，缺少与 DeepSeek/Kimi/GLM 同等的开箱体验。调研确认 xAI REST 端点与 OpenAI Chat Completions 协议同构，现有 Java OpenAI 栈已覆盖全部聊天字段，只需补齐 provider 注册和默认配置。
+Python upstream 已通过 xai_sdk gRPC 客户端支持 xAI/Grok 聊天（文本、流式、reasoning、工具调用、usage）。Java 侧 `XAICredential` 自 v2 合并以来一直是占位符（`getChatModelClass()` 抛异常），无 SPI provider、无集成文档。用户必须手动拼装 `OpenAIChatModel.builder().baseUrl(...)` 才能接入 xAI，缺少与 DeepSeek/Kimi/GLM 同等的开箱体验。xAI 官方将该 REST 端点描述为 OpenAI 兼容的 Chat Completions 接口。本次复用 Java OpenAI 栈，补齐 provider 注册和默认配置。实测覆盖的模型和场景见 design.md。
 
-注意：xAI 官方已将 Chat Completions 标为 deprecated，推荐 Responses API。本 change 有意选择最小兼容路线（Chat Completions），因为现有 Java OpenAI 栈完整覆盖该协议，且 Responses API 适配是独立工作。
+注意：xAI 官方已将 Chat Completions 标为 deprecated，推荐 Responses API。本 change 选择复用现有 Java Chat Completions 栈，Responses API 适配是独立工作。
 
 ## What Changes
 
 - 新增 `XAIModelProvider`（`compat/xai` 包），实现 `ModelProvider` SPI，prefix `xai:`，env `XAI_API_KEY`，default baseUrl `https://api.x.ai/v1`。
 - 复用 `OpenAIChatFormatter`，不新建 formatter。
-- `nativeStructuredOutput=true`（乐观，需 live smoke 验证 json_schema 和 json_schema+tools）。
+- `nativeStructuredOutput=true`（默认能力声明，实测结果限于 design.md 记录的模型与场景）。
 - `supportsToolChoiceSpecific`：官方默认地址 true，自定义 baseUrl 保守 false，advanced option 可覆盖。
 - contextWindowSize 由现有 builder 通过 `ModelContextWindows.resolve(modelName, OPENAI)` 自动解析（ALL 表含 GROK），provider 不额外处理。
 - SPI services 文件追加注册行。
