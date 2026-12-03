@@ -52,7 +52,6 @@ docs/_build
 
 # vibe coding
 .claude
-openspec
 .omc/
 .qoder/
 .cursor/
