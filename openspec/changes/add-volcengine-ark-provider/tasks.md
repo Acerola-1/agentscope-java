@@ -20,5 +20,5 @@
 ## 4. Integration verification (spans groups 1-3)
 
 - [x] 4.1 Run module tests and format check together. Verify: `mvn -T1C -pl agentscope-extensions/agentscope-extensions-model/agentscope-extensions-model-openai -am test` green and `mvn -T1C -pl agentscope-extensions/agentscope-extensions-model/agentscope-extensions-model-openai -am spotless:check` green.
-- [ ] 4.2 Run full check (user-visible behavior change). Verify: `mvn -B -T1C clean verify` green; `cd docs && npm test` green.
+- [x] 4.2 Run full check (user-visible behavior change). Verify: `mvn -B -T1C clean verify` green; `cd docs && npm test` green.
 - [x] 4.3 Inspect the complete diff against the add-only boundary. Verify: `git status`/`git diff` show only new provider/formatter/test/doc files plus additive SPI/index/nav lines — no edits to shared OpenAI DTOs/converter/parser, no `agentscope-core` change, no new module/BOM/dependency, no unrelated files or secrets.
