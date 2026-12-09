@@ -16,7 +16,8 @@ agentscope-examples/durable/
 ├── integrated/                 # No queue boundary between Brain and Hands
 │   ├── quickstart/             # Minimal in-process integration
 │   ├── http-server/            # HTTP API and SSE host
-│   └── tool-in-sandbox/        # Colocated Brain + Sandbox tool, restart recovery
+│   ├── tool-in-sandbox/        # Colocated Brain + Sandbox tool, restart recovery
+│   └── spring-ai-chatclient/   # Spring AI 2.1 ChatClient two-JVM offline recovery
 └── brain-hands/                # Independent Brain and Hands processes
     ├── sse-sandbox-tests/      # SSE + Sandbox doctest
     ├── mcp-tool/               # RocketMQ + MCP service directory
@@ -36,11 +37,13 @@ The [Super Agent example](../super-agent/README.en.md) uses Durable to follow cu
 | [`quickstart`](integrated/quickstart/README.en.md) | In-process Brain; one model invocation for the same request across restarts | `agentscope-durable-example-quickstart` | `durable.quickstart` |
 | [`http-server`](integrated/http-server/README.en.md) | Spring Boot HTTP API, cancellation, history, and SSE | `agentscope-durable-example-http-server` | `durable.http-server` |
 | [`tool-in-sandbox`](integrated/tool-in-sandbox/README.en.md) | Colocated Brain → Sandbox tool → Brain, original-execution recovery and safe cleanup | `agentscope-durable-example-tool-in-sandbox` | `durable.tool-in-sandbox` |
+| [`spring-ai-chatclient`](integrated/spring-ai-chatclient/README.en.md) | Spring AI 2.1 `ChatClient` + `DirectSandboxExecutor` two-JVM recovery & single side effect | `agentscope-durable-example-spring-ai-chatclient` | `durable.spring-ai` |
 
 ```sh
 bash agentscope-examples/durable/integrated/quickstart/run.sh
 bash agentscope-examples/durable/integrated/http-server/run.sh
 bash agentscope-examples/durable/integrated/tool-in-sandbox/run.sh
+bash agentscope-examples/durable/integrated/spring-ai-chatclient/run.sh
 ```
 
 ## Brain/Hands split: brain-hands

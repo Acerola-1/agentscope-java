@@ -23,7 +23,7 @@ Agent 查一笔订单，可能几秒就能给出答复。调查一笔重复扣�
 
 ## 核心架构
 
-通过 `AgentScopeAdapter.forReAct(...)` 或 `forHarness(...)` 接入已有 Agent，沿用它的模型、指令、工具和权限。API 把受理的任务写入 **SessionBackend**。**Brain** 认领就绪的 Turn 并驱动 Agent 推理，**Hands** 在所需的环境中执行分配给它的工具。应用可以先把这些角色放在同一进程、用 SQLite 存储，再按需将 Brain 接入共享 PostgreSQL，把 Hands 部署到专用网络或计算节点。[部署架构](/dev/zh/docs/durable/deployment)
+通过 `AgentScopeAdapter.forReAct(...)` 或 `forHarness(...)` 接入已有 Agent，沿用它的模型、指令、工具和权限，或使用 [Spring AI ChatClient 适配器](/dev/zh/docs/durable/adapters/spring-ai) 将 Spring AI `2.1` `ChatClient` 直接接入 `DurableRuntime`。API 把受理的任务写入 **SessionBackend**。**Brain** 认领就绪的 Turn 并驱动 Agent 推理，**Hands** 在所需的环境中执行分配给它的工具。应用可以先把这些角色放在同一进程、用 SQLite 存储，再按需将 Brain 接入共享 PostgreSQL，把 Hands 部署到专用网络或计算节点。[部署架构](/dev/zh/docs/durable/deployment)
 
 ```mermaid
 flowchart LR

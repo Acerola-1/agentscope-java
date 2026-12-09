@@ -171,6 +171,12 @@
                     ]
                   },
                   {
+                    "group": "Adapters",
+                    "pages": [
+                      "dev/en/docs/durable/adapters/spring-ai"
+                    ]
+                  },
+                  {
                     "group": "Super Agent",
                     "pages": [
                       "dev/en/docs/durable/super-agent/orchestration",
@@ -3705,6 +3711,12 @@
                       "dev/zh/docs/durable/core/model-execution",
                       "dev/zh/docs/durable/core/public-api",
                       "dev/zh/docs/durable/core/retry"
+                    ]
+                  },
+                  {
+                    "group": "框架适配器",
+                    "pages": [
+                      "dev/zh/docs/durable/adapters/spring-ai"
                     ]
                   },
                   {

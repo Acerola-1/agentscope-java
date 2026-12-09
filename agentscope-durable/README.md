@@ -30,6 +30,7 @@ verification.
 ## Start here
 
 - Application integration: [Java usage guide](../docs/dev/en/docs/durable/index.md).
+- Spring AI 2.1 `ChatClient` integration: [English adapter guide](../docs/dev/en/docs/durable/adapters/spring-ai.md) · [中文指南](../docs/dev/zh/docs/durable/adapters/spring-ai.md).
 - User operations, messages and events: [public interaction contract](protocol/public-interaction-contract.en.md).
 - Authoritative schema and shared fixtures: [protocol entry](protocol/README.md).
 - Host wiring and launch instructions: [Spring Boot examples](../agentscope-examples/durable/README.en.md).
@@ -293,6 +294,7 @@ checks that its controlled file effect happens once:
 
 ```sh
 bash agentscope-examples/durable/integrated/tool-in-sandbox/run.sh
+bash agentscope-examples/durable/integrated/spring-ai-chatclient/run.sh
 ```
 
 For separate Brain and Hands processes, start with the [SSE sandbox tests](../agentscope-examples/durable/brain-hands/sse-sandbox-tests/README.en.md). The [sandbox recovery example](../agentscope-examples/durable/brain-hands/tool-in-sandbox/README.en.md) covers recovery over RocketMQ or SSE. The [RocketMQ MCP example](../agentscope-examples/durable/brain-hands/mcp-tool/README.en.md) shows Hands proxying an Agent tool call to an independent MCP server.
@@ -405,6 +407,7 @@ recovery procedures aligned with the guarantees your application needs.
 | `agentscope-durable-webmvc-spring-boot-starter` / `agentscope-durable-webflux-spring-boot-starter` | Mount selected Durable endpoints in Servlet or reactive Spring Boot hosts |
 | `durable-worker` | Hands execution ledger, recovery and batching, and the outbound SSE client |
 | `durable-adapters/durable-adapter-harness-agentscope` | Native ReActAgent/HarnessAgent adapter and checkpoint codec |
+| `durable-adapters/durable-adapter-harness-saa` | Spring AI 2.1 `ChatClient` adapter (`SpringAiChatClientAdapter`) and checkpoint codec ([docs](../docs/dev/en/docs/durable/adapters/spring-ai.md)) |
 | `agentscope-examples/durable` | Separate integrated/brain-hands host examples, not library runtime dependencies |
 
 Java groupId is `io.agentscope`. Native integration uses
@@ -435,6 +438,7 @@ Run from the repository root; launchers live alongside each scenario:
 bash agentscope-examples/durable/integrated/quickstart/run.sh
 bash agentscope-examples/durable/integrated/http-server/run.sh
 bash agentscope-examples/durable/integrated/tool-in-sandbox/run.sh
+bash agentscope-examples/durable/integrated/spring-ai-chatclient/run.sh
 bash agentscope-examples/durable/brain-hands/mcp-tool/run.sh --compile-only
 bash agentscope-examples/durable/brain-hands/tool-in-sandbox/run.sh --compile-only
 ```

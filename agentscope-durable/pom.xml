@@ -40,6 +40,10 @@
         <!-- Development API; publication is a separate explicit release action. -->
         <maven.deploy.skip>true</maven.deploy.skip>
         <java-json-canonicalization.version>1.1</java-json-canonicalization.version>
+        <spring-ai.version>2.1.0</spring-ai.version>
+        <spring-ai-alibaba.version>2.1.0.1</spring-ai-alibaba.version>
+        <spring-boot-saa.version>4.2.0</spring-boot-saa.version>
+        <victools-saa.version>5.0.0</victools-saa.version>
     </properties>
 
     <dependencyManagement>

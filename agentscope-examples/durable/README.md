@@ -14,7 +14,8 @@ agentscope-examples/durable/
 ├── integrated/                 # 不通过队列拆分 Brain 与 Hands
 │   ├── quickstart/             # 最小进程内集成
 │   ├── http-server/            # HTTP API 与 SSE 宿主
-│   └── tool-in-sandbox/        # 同 JVM Brain + Sandbox 工具，跨重启恢复
+│   ├── tool-in-sandbox/        # 同 JVM Brain + Sandbox 工具，跨重启恢复
+│   └── spring-ai-chatclient/   # Spring AI 2.1 ChatClient 双进程离线恢复
 └── brain-hands/                # Brain 与 Hands 独立进程
     ├── sse-sandbox-tests/      # SSE + Sandbox doctest
     ├── mcp-tool/               # RocketMQ + MCP 服务状态查询
@@ -34,11 +35,13 @@ agentscope-examples/durable/
 | [`quickstart`](integrated/quickstart/README.md) | 进程内 Brain；同一请求跨重启只调用模型一次 | `agentscope-durable-example-quickstart` | `durable.quickstart` |
 | [`http-server`](integrated/http-server/README.md) | Spring Boot HTTP API、取消、历史查询与 SSE | `agentscope-durable-example-http-server` | `durable.http-server` |
 | [`tool-in-sandbox`](integrated/tool-in-sandbox/README.md) | 同 JVM Brain → Sandbox 工具 → Brain，恢复原执行并安全清理 | `agentscope-durable-example-tool-in-sandbox` | `durable.tool-in-sandbox` |
+| [`spring-ai-chatclient`](integrated/spring-ai-chatclient/README.md) | Spring AI 2.1 `ChatClient` + `DirectSandboxExecutor` 双进程恢复与单次副作用 | `agentscope-durable-example-spring-ai-chatclient` | `durable.spring-ai` |
 
 ```sh
 bash agentscope-examples/durable/integrated/quickstart/run.sh
 bash agentscope-examples/durable/integrated/http-server/run.sh
 bash agentscope-examples/durable/integrated/tool-in-sandbox/run.sh
+bash agentscope-examples/durable/integrated/spring-ai-chatclient/run.sh
 ```
 
 ## 双进程部署：brain-hands

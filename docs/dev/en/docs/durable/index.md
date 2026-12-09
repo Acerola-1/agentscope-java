@@ -21,7 +21,7 @@ An existing workflow engine can continue to drive Agent Loop or Harness if it ow
 
 ## Core architecture
 
-Register an existing agent with `AgentScopeAdapter.forReAct(...)` or `forHarness(...)` to keep its model, instructions, tools and permissions. The API records accepted work in the **SessionBackend**. A **Brain** claims a ready Turn and drives the agent. **Hands** executes tools routed to it where their resources live. Start with these roles embedded in one process and SQLite for storage. Brains can share PostgreSQL when you need failover, and Hands can run in a private network or on dedicated compute. [Deployment architectures](/dev/en/docs/durable/deployment)
+Register an existing agent with `AgentScopeAdapter.forReAct(...)` or `forHarness(...)` to keep its model, instructions, tools and permissions, or connect a Spring AI `2.1` `ChatClient` via [SpringAiChatClientAdapter](/dev/en/docs/durable/adapters/spring-ai). The API records accepted work in the **SessionBackend**. A **Brain** claims a ready Turn and drives the agent. **Hands** executes tools routed to it where their resources live. Start with these roles embedded in one process and SQLite for storage. Brains can share PostgreSQL when you need failover, and Hands can run in a private network or on dedicated compute. [Deployment architectures](/dev/en/docs/durable/deployment)
 
 ```mermaid
 flowchart LR

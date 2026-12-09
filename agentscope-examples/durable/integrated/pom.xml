@@ -31,5 +31,6 @@
         <module>quickstart</module>
         <module>tool-in-sandbox</module>
         <module>http-server</module>
+        <module>spring-ai-chatclient</module>
     </modules>
 </project>
