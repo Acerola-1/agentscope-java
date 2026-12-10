@@ -22,7 +22,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import io.agentscope.durable.DurableException;
 import io.agentscope.durable.DurableRuntime;
 import io.agentscope.durable.DurableTypes.PublicEvent;
+import io.agentscope.durable.DurableTypes.RecoveryPolicy;
 import io.agentscope.durable.DurableTypes.SessionKey;
+import io.agentscope.durable.DurableTypes.ThreadKey;
 import io.agentscope.durable.DurableTypes.TurnStatus;
 import io.agentscope.durable.EventProjection;
 import io.agentscope.durable.EventStreamOptions;
@@ -61,6 +63,7 @@ import org.springframework.ai.chat.memory.InMemoryChatMemoryRepository;
 import org.springframework.ai.chat.memory.MessageWindowChatMemory;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.messages.part.OpaquePayload;
 import org.springframework.ai.chat.messages.part.ReasoningPart;
@@ -68,7 +71,12 @@ import org.springframework.ai.chat.messages.part.TextPart;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
+import org.springframework.ai.chat.prompt.ChatOptions;
 import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.ai.model.tool.DefaultToolCallingChatOptions;
+import org.springframework.ai.model.tool.ToolCallingChatOptions;
+import org.springframework.ai.tool.ToolCallback;
+import org.springframework.ai.tool.function.FunctionToolCallback;
 import org.springframework.core.Ordered;
 import reactor.core.publisher.Flux;
 
@@ -518,6 +526,228 @@ class SpringAiChatClientBasicTest {
         @Override
         public ChatClientResponse adviseCall(ChatClientRequest request, CallAdvisorChain chain) {
             return chain.nextCall(request);
+        }
+    }
+
+    @Test
+    void preservesProviderToolCallingChatOptionsSubtypeAndClassifiesModelFailures()
+            throws Exception {
+        var sawProviderTag = new AtomicReference<String>();
+        var echoTool =
+                FunctionToolCallback.<Map<String, Object>, String>builder(
+                                "ping_options", input -> "pong:" + input.getOrDefault("v", ""))
+                        .description("Ping")
+                        .inputType(Map.class)
+                        .build();
+
+        ChatModel strictOptionsModel =
+                new ChatModel() {
+                    @Override
+                    public ChatResponse call(Prompt prompt) {
+                        if (!(prompt.getOptions() instanceof ProviderCustomOptions custom)) {
+                            throw new ClassCastException(
+                                    "Expected ProviderCustomOptions but got "
+                                            + (prompt.getOptions() == null
+                                                    ? "null"
+                                                    : prompt.getOptions().getClass().getName()));
+                        }
+                        sawProviderTag.set(custom.providerTag());
+                        boolean hasToolResp =
+                                prompt.getInstructions().stream()
+                                        .anyMatch(ToolResponseMessage.class::isInstance);
+                        if (!hasToolResp) {
+                            return new ChatResponse(
+                                    List.of(
+                                            new Generation(
+                                                    AssistantMessage.builder()
+                                                            .toolCalls(
+                                                                    List.of(
+                                                                            new AssistantMessage
+                                                                                    .ToolCall(
+                                                                                    "c-opt",
+                                                                                    "function",
+                                                                                    "ping_options",
+                                                                                    "{\"v\":\"1\"}")))
+                                                            .build())));
+                        }
+                        return new ChatResponse(
+                                List.of(
+                                        new Generation(
+                                                new AssistantMessage(
+                                                        "ok:" + custom.providerTag()))));
+                    }
+
+                    @Override
+                    public ChatOptions getOptions() {
+                        return new ProviderCustomOptions(
+                                "custom-provider-flag", List.of(), Map.of());
+                    }
+                };
+
+        var adapter =
+                SpringAiChatClientAdapter.builder(
+                                b ->
+                                        ChatClient.builder(strictOptionsModel)
+                                                .defaultToolCallbacks(echoTool))
+                        .build();
+
+        try (var backend = LocalBackend.open(tempDir.resolve("provider-opts.db"));
+                var runtime =
+                        DurableRuntime.builder()
+                                .backend(backend)
+                                .harness(SpringAiChatClientAdapter.HARNESS, "1.0", adapter)
+                                .pollInterval(Duration.ofMillis(10))
+                                .build()) {
+            runtime.start();
+            var session =
+                    runtime.createSession(
+                            new SessionKey("ns", "opts-sub"), SpringAiChatClientAdapter.HARNESS);
+            var view =
+                    session.mainThread()
+                            .submit("req-opt", "ping")
+                            .await(Duration.ofSeconds(5))
+                            .toCompletableFuture()
+                            .get(5, TimeUnit.SECONDS);
+            assertEquals(TurnStatus.SUCCEEDED, view.status(), () -> "Error: " + view.error());
+            assertEquals("custom-provider-flag", sawProviderTag.get());
+            assertEquals(
+                    "ok:custom-provider-flag",
+                    view.output().path("content").get(0).path("text").asText());
+        }
+
+        // Transient 429 retries and succeeds; deterministic 404 fails with
+        // DurableException.INVALID.
+        var flakyAttempts = new AtomicInteger();
+        ChatModel flakyModel =
+                prompt -> {
+                    if (flakyAttempts.incrementAndGet() == 1) {
+                        throw new ProviderHttpStatusException(429, "rate limited");
+                    }
+                    return new ChatResponse(
+                            List.of(new Generation(new AssistantMessage("recovered-after-429"))));
+                };
+        var flakyAdapter =
+                SpringAiChatClientAdapter.builder(b -> ChatClient.builder(flakyModel)).build();
+        try (var backend = LocalBackend.open(tempDir.resolve("retry-429.db"));
+                var runtime =
+                        DurableRuntime.builder()
+                                .backend(backend)
+                                .harness(SpringAiChatClientAdapter.HARNESS, "1.0", flakyAdapter)
+                                .recoveryPolicy(new RecoveryPolicy(2, 20L, 50L))
+                                .pollInterval(Duration.ofMillis(10))
+                                .build()) {
+            runtime.start();
+            var session =
+                    runtime.createSession(
+                            new SessionKey("ns", "retry-429"), SpringAiChatClientAdapter.HARNESS);
+            var view =
+                    session.mainThread()
+                            .submit("req-429", "hi")
+                            .await(Duration.ofSeconds(5))
+                            .toCompletableFuture()
+                            .get(5, TimeUnit.SECONDS);
+            assertEquals(TurnStatus.SUCCEEDED, view.status());
+            assertEquals(2, flakyAttempts.get());
+            assertEquals(
+                    "recovered-after-429",
+                    view.output().path("content").get(0).path("text").asText());
+        }
+
+        var invalidAttempts = new AtomicInteger();
+        ChatModel invalidModel =
+                prompt -> {
+                    invalidAttempts.incrementAndGet();
+                    throw new ProviderHttpStatusException(404, "model not found");
+                };
+        var invalidAdapter =
+                SpringAiChatClientAdapter.builder(b -> ChatClient.builder(invalidModel)).build();
+        try (var backend = LocalBackend.open(tempDir.resolve("invalid-404.db"));
+                var runtime =
+                        DurableRuntime.builder()
+                                .backend(backend)
+                                .harness(SpringAiChatClientAdapter.HARNESS, "1.0", invalidAdapter)
+                                .recoveryPolicy(new RecoveryPolicy(3, 10L, 20L))
+                                .pollInterval(Duration.ofMillis(10))
+                                .build()) {
+            runtime.start();
+            var key = new SessionKey("ns", "invalid-404");
+            var session = runtime.createSession(key, SpringAiChatClientAdapter.HARNESS);
+            var view =
+                    session.mainThread()
+                            .submit("req-404", "hi")
+                            .await(Duration.ofSeconds(5))
+                            .toCompletableFuture()
+                            .get(5, TimeUnit.SECONDS);
+            assertEquals(TurnStatus.FAILED, view.status());
+            assertEquals(1, invalidAttempts.get());
+            var recorded = runtime.lastFailure(new ThreadKey(key, "main"));
+            assertTrue(recorded instanceof DurableException);
+            assertEquals(DurableException.Code.INVALID, ((DurableException) recorded).code());
+        }
+    }
+
+    @SuppressWarnings("unused")
+    static final class ProviderHttpStatusException extends RuntimeException {
+        private final int code;
+
+        ProviderHttpStatusException(int code, String message) {
+            super(message);
+            this.code = code;
+        }
+
+        public int statusCode() {
+            return code;
+        }
+    }
+
+    static final class ProviderCustomOptions extends DefaultToolCallingChatOptions {
+        private final String providerTag;
+
+        ProviderCustomOptions(
+                String providerTag,
+                List<ToolCallback> toolCallbacks,
+                Map<String, Object> toolContext) {
+            super(
+                    toolCallbacks,
+                    toolContext,
+                    "custom-model",
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null);
+            this.providerTag = providerTag;
+        }
+
+        String providerTag() {
+            return providerTag;
+        }
+
+        @Override
+        public ToolCallingChatOptions.Builder<?> mutate() {
+            return new ProviderCustomOptionsBuilder(this);
+        }
+    }
+
+    static final class ProviderCustomOptionsBuilder
+            extends DefaultToolCallingChatOptions.Builder<ProviderCustomOptionsBuilder> {
+        private final String providerTag;
+
+        ProviderCustomOptionsBuilder(ProviderCustomOptions source) {
+            this.providerTag = source.providerTag();
+            this.toolCallbacks(source.getToolCallbacks());
+            this.toolContext(source.getToolContext());
+            this.model(source.getModel());
+        }
+
+        @Override
+        public ProviderCustomOptions build() {
+            return new ProviderCustomOptions(
+                    providerTag,
+                    this.toolCallbacks == null ? List.of() : this.toolCallbacks,
+                    this.toolContext == null ? Map.of() : this.toolContext);
         }
     }
 }

@@ -18,6 +18,7 @@ package io.agentscope.durable.saa.common;
 import io.agentscope.durable.DurableException;
 import java.io.IOException;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.Set;
@@ -99,13 +100,19 @@ public final class SpringAiErrorClassifier {
     private static Integer extractHttpStatus(Throwable error) {
         for (String methodName : new String[] {"getStatusCode", "getRawStatusCode", "statusCode"}) {
             try {
-                Method method = error.getClass().getMethod(methodName);
+                Method method = findPublicMethod(error.getClass(), methodName);
+                if (method == null) {
+                    continue;
+                }
                 Object result = method.invoke(error);
                 if (result instanceof Number number) {
                     return number.intValue();
                 }
                 if (result != null) {
-                    Method valueMethod = result.getClass().getMethod("value");
+                    Method valueMethod = findPublicMethod(result.getClass(), "value");
+                    if (valueMethod == null) {
+                        continue;
+                    }
                     Object value = valueMethod.invoke(result);
                     if (value instanceof Number number) {
                         return number.intValue();
@@ -114,6 +121,56 @@ public final class SpringAiErrorClassifier {
             } catch (ReflectiveOperationException ignored) {
                 // Not exposed by this exception type.
             }
+        }
+        return null;
+    }
+
+    private static Method findPublicMethod(Class<?> type, String name) {
+        for (Class<?> current = type; current != null; current = current.getSuperclass()) {
+            if (Modifier.isPublic(current.getModifiers())) {
+                Method direct = publicZeroArgMethod(current, name);
+                if (direct != null) {
+                    return direct;
+                }
+            }
+            for (Class<?> iface : current.getInterfaces()) {
+                Method fromInterface = findPublicInterfaceMethod(iface, name);
+                if (fromInterface != null) {
+                    return fromInterface;
+                }
+            }
+        }
+        Method fallback = publicZeroArgMethod(type, name);
+        if (fallback != null) {
+            fallback.trySetAccessible();
+        }
+        return fallback;
+    }
+
+    private static Method findPublicInterfaceMethod(Class<?> iface, String name) {
+        if (Modifier.isPublic(iface.getModifiers())) {
+            Method method = publicZeroArgMethod(iface, name);
+            if (method != null) {
+                return method;
+            }
+        }
+        for (Class<?> parent : iface.getInterfaces()) {
+            Method found = findPublicInterfaceMethod(parent, name);
+            if (found != null) {
+                return found;
+            }
+        }
+        return null;
+    }
+
+    private static Method publicZeroArgMethod(Class<?> type, String name) {
+        try {
+            Method method = type.getMethod(name);
+            if (Modifier.isPublic(method.getModifiers()) && method.getParameterCount() == 0) {
+                return method;
+            }
+        } catch (NoSuchMethodException ignored) {
+            // Not declared on this type.
         }
         return null;
     }

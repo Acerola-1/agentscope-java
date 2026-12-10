@@ -78,5 +78,65 @@ class SpringAiErrorClassifierTest {
 
         var existing = new DurableException(DurableException.Code.FENCED, "stale lease");
         assertSame(existing, SpringAiErrorClassifier.classify(new RuntimeException(existing)));
+
+        assertEquals(
+                DurableException.Code.UNAVAILABLE,
+                SpringAiErrorClassifier.classify(new SdkStatusCodeException(429, "rate limit"))
+                        .code());
+        assertEquals(
+                DurableException.Code.INVALID,
+                SpringAiErrorClassifier.classify(new SdkStatusCodeException(404, "missing model"))
+                        .code());
+        assertEquals(
+                DurableException.Code.UNAVAILABLE,
+                SpringAiErrorClassifier.classify(
+                                new WrappedStatusObjectException(
+                                        new PackagePrivateStatusCode(503), "down"))
+                        .code());
+    }
+
+    public interface PublicStatusCode {
+        int value();
+    }
+
+    private static final class PackagePrivateStatusCode implements PublicStatusCode {
+        private final int value;
+
+        private PackagePrivateStatusCode(int value) {
+            this.value = value;
+        }
+
+        @Override
+        public int value() {
+            return value;
+        }
+    }
+
+    @SuppressWarnings("unused")
+    static final class SdkStatusCodeException extends RuntimeException {
+        private final int code;
+
+        SdkStatusCodeException(int code, String message) {
+            super(message);
+            this.code = code;
+        }
+
+        public int statusCode() {
+            return code;
+        }
+    }
+
+    @SuppressWarnings("unused")
+    static final class WrappedStatusObjectException extends RuntimeException {
+        private final PublicStatusCode code;
+
+        WrappedStatusObjectException(PublicStatusCode code, String message) {
+            super(message);
+            this.code = code;
+        }
+
+        public PublicStatusCode getStatusCode() {
+            return code;
+        }
     }
 }

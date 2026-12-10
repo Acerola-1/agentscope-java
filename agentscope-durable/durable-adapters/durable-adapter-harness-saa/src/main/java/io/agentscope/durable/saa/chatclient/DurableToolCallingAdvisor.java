@@ -95,16 +95,23 @@ final class DurableToolCallingAdvisor extends ToolCallingAdvisor {
         for (ToolCallback cb : effectiveCallbacks) {
             mergedCallbacks.put(cb.getToolDefinition().name(), cb);
         }
-        var builder = DefaultToolCallingChatOptions.builder();
-        if (current != null) {
-            builder.model(current.getModel())
-                    .frequencyPenalty(current.getFrequencyPenalty())
-                    .maxTokens(current.getMaxTokens())
-                    .presencePenalty(current.getPresencePenalty())
-                    .stopSequences(current.getStopSequences())
-                    .temperature(current.getTemperature())
-                    .topK(current.getTopK())
-                    .topP(current.getTopP());
+        ToolCallingChatOptions.Builder<?> builder;
+        if (current instanceof ToolCallingChatOptions toolOptions) {
+            builder = toolOptions.mutate();
+        } else {
+            var defaultBuilder = DefaultToolCallingChatOptions.builder();
+            if (current != null) {
+                defaultBuilder
+                        .model(current.getModel())
+                        .frequencyPenalty(current.getFrequencyPenalty())
+                        .maxTokens(current.getMaxTokens())
+                        .presencePenalty(current.getPresencePenalty())
+                        .stopSequences(current.getStopSequences())
+                        .temperature(current.getTemperature())
+                        .topK(current.getTopK())
+                        .topP(current.getTopP());
+            }
+            builder = defaultBuilder;
         }
         return builder.toolCallbacks(List.copyOf(mergedCallbacks.values()))
                 .toolContext(mergedContext)

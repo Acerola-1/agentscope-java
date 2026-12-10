@@ -23,6 +23,7 @@ import io.agentscope.durable.HarnessContext;
 import io.agentscope.durable.ToolBinding;
 import io.agentscope.durable.saa.common.DurableToolRouter;
 import io.agentscope.durable.saa.common.LocalToolRecovery;
+import io.agentscope.durable.saa.common.SpringAiErrorClassifier;
 import io.agentscope.durable.saa.common.ThinkingPolicy;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -242,7 +243,7 @@ public final class SpringAiChatClientAdapter implements HarnessAdapter {
             if (yield != null) {
                 return;
             }
-            throw failure;
+            throw SpringAiErrorClassifier.classify(failure);
         }
     }
 
