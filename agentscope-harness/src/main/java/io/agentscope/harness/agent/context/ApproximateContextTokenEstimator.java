@@ -31,12 +31,18 @@ final class ApproximateContextTokenEstimator implements ContextTokenEstimator {
 
     @Override
     public Estimate estimate(ModelCallInput input) {
-        long count = 0;
-        for (var msg : input.messages()) count += messageTokens(msg);
+        long count = estimateMessages(input);
         for (var tool : input.tools()) {
             count += 16 + text(JsonUtils.getJsonCodec().toJson(tool));
         }
         return new Estimate(count, "mixed-text-2.5chars-media-2048-v1", false);
+    }
+
+    @Override
+    public long estimateMessages(ModelCallInput input) {
+        long count = 0;
+        for (var msg : input.messages()) count += messageTokens(msg);
+        return count;
     }
 
     static long messageTokens(Msg msg) {

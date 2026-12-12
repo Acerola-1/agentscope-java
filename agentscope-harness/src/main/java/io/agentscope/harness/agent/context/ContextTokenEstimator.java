@@ -15,12 +15,29 @@
  */
 package io.agentscope.harness.agent.context;
 
+import io.agentscope.core.message.Msg;
 import io.agentscope.core.middleware.ModelCallInput;
+import java.util.List;
 
 /** Replace with an adapter-specific tokenizer when available. Estimates are not provider usage. */
 @FunctionalInterface
 public interface ContextTokenEstimator {
     Estimate estimate(ModelCallInput input);
+
+    /**
+     * Estimates the messages of {@code input} on their own: tool schemas are never serialised and
+     * per-request overhead is differenced out, so the result is the marginal cost of the messages
+     * and does not grow with the number of tools the request carries. Use it whenever a single
+     * message or a candidate history has to be priced inside a loop; {@link #estimate} stays the
+     * entry point for charging a complete request. Callers price one message at a time and reuse
+     * the number per message instance, so keep the per-call overhead low.
+     */
+    default long estimateMessages(ModelCallInput input) {
+        return Math.max(
+                0,
+                estimate(messagesOnly(input, input.messages())).tokens()
+                        - estimate(messagesOnly(input, List.of())).tokens());
+    }
 
     record Estimate(long tokens, String method, boolean exact) {
         public Estimate {
@@ -31,5 +48,9 @@ public interface ContextTokenEstimator {
 
     static ContextTokenEstimator approximate() {
         return ApproximateContextTokenEstimator.INSTANCE;
+    }
+
+    private static ModelCallInput messagesOnly(ModelCallInput input, List<Msg> messages) {
+        return new ModelCallInput(messages, List.of(), input.options(), input.model());
     }
 }
