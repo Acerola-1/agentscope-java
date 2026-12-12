@@ -201,6 +201,27 @@ class OpenAISchemaFlattenerTest {
     }
 
     @Test
+    void preservesDefinitionsForDynamicAndRecursiveReferences() {
+        for (String keyword : List.of("$dynamicRef", "$recursiveRef")) {
+            Map<String, Object> schema = addressSchema();
+            schema.put("allOf", List.of(obj(keyword, "#/$defs/Address")));
+            assertSame(schema, OpenAISchemaFlattener.flatten(schema));
+        }
+    }
+
+    @Test
+    void propertyNamedDynamicRefDoesNotPreventInlining() {
+        Map<String, Object> schema = addressSchema();
+        schema.put("properties", obj("$dynamicRef", obj("$ref", "#/$defs/Address")));
+        Map<String, Object> flattened = OpenAISchemaFlattener.flatten(schema);
+        assertFalse(flattened.containsKey("$defs"));
+        Map<?, ?> properties = assertInstanceOf(Map.class, flattened.get("properties"));
+        assertEquals(
+                obj("type", "object", "properties", obj("city", obj("type", "string"))),
+                properties.get("$dynamicRef"));
+    }
+
+    @Test
     @DisplayName("schemas with $id or anchors keep their definition blocks")
     void namedResourcesUntouched() {
         Map<String, Object> withId =

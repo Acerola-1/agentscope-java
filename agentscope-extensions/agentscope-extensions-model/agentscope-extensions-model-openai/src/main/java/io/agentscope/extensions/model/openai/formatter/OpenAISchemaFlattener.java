@@ -46,7 +46,7 @@ import org.slf4j.LoggerFactory;
  * reference misreads it as schemas). Circular references degrade to a plain object schema,
  * instance-valued keywords ({@code default/const/enum/example/examples}) are kept verbatim,
  * discriminators whose mapping points into removed definition blocks are dropped, and nested
- * schemas carrying {@code $id} (or any schema carrying anchors) are left untouched so named
+ * schemas carrying {@code $id} (or any schema carrying anchors, dynamic or recursive references) are left untouched so named
  * resources keep resolving.
  */
 public final class OpenAISchemaFlattener {
@@ -101,7 +101,9 @@ public final class OpenAISchemaFlattener {
             }
             if (map.containsKey("$anchor")
                     || map.containsKey("$dynamicAnchor")
-                    || map.containsKey("$recursiveAnchor")) {
+                    || map.containsKey("$recursiveAnchor")
+                    || map.containsKey("$dynamicRef")
+                    || map.containsKey("$recursiveRef")) {
                 return false;
             }
             if (map.get("$defs") instanceof Map || map.get("definitions") instanceof Map) {
