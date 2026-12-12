@@ -934,20 +934,24 @@ class DashScopeMessageConverterTest {
     }
 
     @Test
-    void testThinkingReplayUsesFirstThinkingBlockOnly() {
+    void testThinkingReplayPreservesAllBlocksInOrder() {
         Msg msg =
                 Msg.builder()
                         .role(MsgRole.ASSISTANT)
                         .content(
                                 List.of(
                                         ThinkingBlock.builder().thinking("first").build(),
-                                        ThinkingBlock.builder().thinking("second").build(),
+                                        ThinkingBlock.builder().thinking("").build(),
+                                        ThinkingBlock.builder().thinking(" second").build(),
+                                        ThinkingBlock.builder().thinking("!").build(),
                                         TextBlock.builder().text("done").build()))
                         .build();
 
-        DashScopeMessage dsMsg = replayConverter().convertToMessage(msg, false);
-
-        assertEquals("first", dsMsg.getReasoningContent());
+        for (boolean multimodal : new boolean[] {false, true}) {
+            DashScopeMessage dsMsg = replayConverter().convertToMessage(msg, multimodal);
+            assertEquals("first second!", dsMsg.getReasoningContent());
+            assertNull(converter.convertToMessage(msg, multimodal).getReasoningContent());
+        }
     }
 
     @Test

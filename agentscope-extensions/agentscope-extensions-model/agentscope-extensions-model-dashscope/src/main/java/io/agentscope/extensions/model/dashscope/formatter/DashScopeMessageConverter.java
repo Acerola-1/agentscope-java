@@ -104,11 +104,14 @@ public class DashScopeMessageConverter {
     }
 
     private void replayReasoningContent(Msg msg, DashScopeMessage result) {
-        msg.getContentBlocks(ThinkingBlock.class).stream()
-                .map(ThinkingBlock::getThinking)
-                .filter(thinking -> thinking != null && !thinking.isEmpty())
-                .findFirst()
-                .ifPresent(result::setReasoningContent);
+        String reasoning =
+                msg.getContentBlocks(ThinkingBlock.class).stream()
+                        .map(ThinkingBlock::getThinking)
+                        .filter(text -> text != null && !text.isEmpty())
+                        .collect(Collectors.joining());
+        if (!reasoning.isEmpty()) {
+            result.setReasoningContent(reasoning);
+        }
     }
 
     /**
