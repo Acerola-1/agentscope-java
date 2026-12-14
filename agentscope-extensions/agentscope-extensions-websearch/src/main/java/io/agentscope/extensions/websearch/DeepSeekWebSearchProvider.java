@@ -23,7 +23,6 @@ import io.agentscope.harness.agent.tool.search.WebSearchResult;
 import java.net.http.HttpClient;
 import java.net.http.HttpResponse;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -46,7 +45,7 @@ public final class DeepSeekWebSearchProvider implements WebSearchProvider {
 
     public DeepSeekWebSearchProvider(String apiKey) {
         this.apiKey = apiKey;
-        this.httpClient = WebSearchHttpSupport.defaultHttpClient();
+        this.httpClient = null;
         this.endpoint = DEFAULT_ENDPOINT;
         this.requestTimeout = Duration.ofSeconds(30);
         this.envLookup = System::getenv;
@@ -80,19 +79,15 @@ public final class DeepSeekWebSearchProvider implements WebSearchProvider {
                     "DeepSeek", response.statusCode(), endpoint, body, key);
         }
         JsonNode root = WebSearchHttpSupport.readTree(body, endpoint, "DeepSeek");
-        JsonNode results = root == null ? null : root.path("results");
-        if (results == null || !results.isArray() || results.isEmpty()) {
-            return List.of();
-        }
-        List<WebSearchResult> mapped = new ArrayList<>();
-        for (JsonNode result : results) {
-            mapped.add(
-                    new WebSearchResult(
-                            result.path("title").asText(""),
-                            result.path("url").asText(""),
-                            WebSearchHttpSupport.preferredText(result, "summary", "snippet")));
-        }
-        return List.copyOf(mapped);
+        JsonNode results = root.path("results");
+        return WebSearchHttpSupport.mapResults(
+                results,
+                endpoint,
+                result ->
+                        new WebSearchResult(
+                                result.path("title").textValue(),
+                                result.path("url").textValue(),
+                                WebSearchHttpSupport.preferredText(result, "summary", "snippet")));
     }
 
     public static final class Factory implements WebSearchProviderFactory {
@@ -126,7 +121,7 @@ public final class DeepSeekWebSearchProvider implements WebSearchProvider {
 
     public static final class Builder {
         private String apiKey;
-        private HttpClient httpClient = WebSearchHttpSupport.defaultHttpClient();
+        private HttpClient httpClient;
         private String endpoint = DEFAULT_ENDPOINT;
         private Duration requestTimeout = Duration.ofSeconds(30);
         private Function<String, String> envLookup = System::getenv;

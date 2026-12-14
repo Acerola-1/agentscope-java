@@ -20,17 +20,14 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.agentscope.harness.agent.tool.WebTools;
-import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.net.http.HttpTimeoutException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.function.Function;
 
 /** Tavily-backed web search provider. */
@@ -52,13 +49,7 @@ public final class TavilyWebSearchProvider implements WebSearchProvider {
     }
 
     public TavilyWebSearchProvider(String apiKey) {
-        this(
-                apiKey,
-                WebTools.defaultHttpClient(),
-                DEFAULT_ENDPOINT,
-                Duration.ofSeconds(30),
-                "basic",
-                System::getenv);
+        this(apiKey, null, DEFAULT_ENDPOINT, Duration.ofSeconds(30), "basic", System::getenv);
     }
 
     private TavilyWebSearchProvider(Builder builder) {
@@ -105,47 +96,43 @@ public final class TavilyWebSearchProvider implements WebSearchProvider {
         payload.put("max_results", limit);
         payload.put("search_depth", searchDepth);
         try {
-            HttpRequest request =
-                    HttpRequest.newBuilder()
-                            .uri(URI.create(endpoint))
-                            .timeout(requestTimeout)
-                            .header("Content-Type", "application/json")
-                            .header("Authorization", "Bearer " + key)
-                            .POST(
-                                    HttpRequest.BodyPublishers.ofString(
-                                            MAPPER.writeValueAsString(payload)))
-                            .build();
             HttpResponse<String> response =
-                    httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+                    WebTools.sendSearchRequest(
+                            httpClient,
+                            URI.create(endpoint),
+                            requestTimeout,
+                            key,
+                            MAPPER.writeValueAsString(payload));
             String body = response.body() == null ? "" : response.body();
             if (response.statusCode() != 200) {
                 throw statusError(response.statusCode(), scope, responseBody(body, key));
             }
             JsonNode root = MAPPER.readTree(body);
-            JsonNode results = root == null ? null : root.path("results");
-            if (results == null || !results.isArray() || results.isEmpty()) {
-                return List.of();
+            JsonNode results = root.path("results");
+            if (!results.isArray()) {
+                throw WebSearchException.upstreamError(
+                        scope, false, "Invalid Tavily search results");
             }
             List<WebSearchResult> mapped = new ArrayList<>();
             for (JsonNode result : results) {
-                mapped.add(
-                        new WebSearchResult(
-                                result.path("title").asText(""),
-                                result.path("url").asText(""),
-                                result.path("content").asText("")));
+                String title = result.path("title").textValue();
+                String url = result.path("url").textValue();
+                String snippet = result.path("content").textValue();
+                WebSearchResult entry = new WebSearchResult(title, url, snippet);
+                if (!entry.title().isBlank()
+                        || !entry.url().isBlank()
+                        || !entry.snippet().isBlank()) {
+                    mapped.add(entry);
+                }
+            }
+            if (!results.isEmpty() && mapped.isEmpty()) {
+                throw WebSearchException.upstreamError(
+                        scope, false, "Invalid Tavily search results");
             }
             return List.copyOf(mapped);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw WebSearchException.internalError(scope, "Tavily search was interrupted", e);
-        } catch (HttpTimeoutException e) {
-            throw WebSearchException.timeout(scope, "Tavily search timed out", e);
         } catch (JsonProcessingException e) {
             throw WebSearchException.upstreamError(
                     scope, false, "Tavily search JSON processing failed");
-        } catch (IOException e) {
-            throw WebSearchException.upstreamError(
-                    scope, true, "Tavily search transport failed", e);
         }
     }
 
@@ -164,7 +151,10 @@ public final class TavilyWebSearchProvider implements WebSearchProvider {
     }
 
     private static String responseBody(String body, String key) {
-        String sanitized = key.isEmpty() ? body : body.replace(key, "[redacted]");
+        if (body.toLowerCase(Locale.ROOT).contains("authorization")) {
+            return "[redacted]";
+        }
+        String sanitized = body.replace(key, "[redacted]");
         String normalized = sanitized.replaceAll("\\s+", " ").strip();
         return normalized.length() <= 400 ? normalized : normalized.substring(0, 400);
     }
@@ -174,36 +164,9 @@ public final class TavilyWebSearchProvider implements WebSearchProvider {
         return host == null || host.isBlank() ? null : host;
     }
 
-    static final class Factory implements WebSearchProviderFactory {
-        @Override
-        public String id() {
-            return "tavily";
-        }
-
-        @Override
-        public int priority() {
-            return 100;
-        }
-
-        @Override
-        public Optional<WebSearchProvider> resolve(
-                HttpClient client, Function<String, String> envLookup) {
-            String key = envLookup.apply(API_KEY_ENV);
-            if (key == null || key.isBlank()) {
-                return Optional.empty();
-            }
-            return Optional.of(
-                    TavilyWebSearchProvider.builder()
-                            .apiKey(key)
-                            .httpClient(client)
-                            .envLookup(envLookup)
-                            .build());
-        }
-    }
-
     public static final class Builder {
         private String apiKey;
-        private HttpClient httpClient = WebTools.defaultHttpClient();
+        private HttpClient httpClient;
         private String endpoint = DEFAULT_ENDPOINT;
         private Duration requestTimeout = Duration.ofSeconds(30);
         private String searchDepth = "basic";

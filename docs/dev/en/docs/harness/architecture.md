@@ -83,7 +83,7 @@ When no explicit provider is injected, `web_search` lazily discovers provider fa
 | Priority | Provider | Dedicated environment variable |
 |---|---|---|
 | 100 | Tavily | `TAVILY_API_KEY` |
-| 200 | Bocha | `BOCHA_API_KEY` |
+| 200 | [Bocha](https://docs.bocha.cn/guides/quickstart) | `BOCHA_API_KEY` |
 | 300 | Volcengine | `VOLCENGINE_SEARCH_API_KEY` |
 | 400 | DeepSeek | `DEEPSEEK_SEARCH_API_KEY` |
 | 500 | Zhipu / Z.AI | `ZHIPU_SEARCH_API_KEY` / `ZAI_SEARCH_API_KEY` |
@@ -91,6 +91,10 @@ When no explicit provider is injected, `web_search` lazily discovers provider fa
 If neither Zhipu credential is set, selection falls through without enabling that provider. If both are set, `ZHIPU_SEARCH_API_KEY` takes precedence within the Zhipu factory. When no dedicated credential matches, `web_search` returns a configuration error. Automatic selection never reads the shared model keys `DEEPSEEK_API_KEY`, `ZHIPU_API_KEY`, `ZAI_API_KEY` or `VOLCENGINE_API_KEY`; configure the corresponding dedicated search key or inject a provider explicitly.
 
 Zhipu credentials select regional endpoints rather than sharing one endpoint. `ZHIPU_SEARCH_API_KEY` uses BigModel at `https://open.bigmodel.cn/api/paas/v4/web_search`; `ZAI_SEARCH_API_KEY` uses Z.AI at `https://api.z.ai/api/paas/v4/web_search`.
+
+BigModel defaults to `search_std` and Z.AI defaults to `search-prime`. An explicit `api.z.ai` endpoint uses `ZAI_SEARCH_API_KEY` when no key is supplied. An explicit `searchEngine(...)` takes precedence. Quota codes `1308` and `1310` indicate a reset window, so the tool reports `RATE_LIMITED` with `retriable=false`.
+
+Tavily now reports HTTP 400 and 422 as `INVALID_ARGUMENT` instead of `UPSTREAM_ERROR`. For built-in providers, an empty results array means no matches. A malformed response returns `UPSTREAM_ERROR`. Keep API keys on one line. Factories borrow their HTTP client and must leave it open.
 
 Volcengine uses an API key for the SearchInfinity / Doubao standalone search API at `https://open.feedcoopapi.com/search_api/web_search`. `VOLCENGINE_SEARCH_API_KEY` is not an Ark Responses API key or an IAM Access Key/Secret Key pair. This provider does not call Ark Responses and does not use IAM AK/SK signing.
 

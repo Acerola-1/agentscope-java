@@ -25,7 +25,6 @@ import io.agentscope.core.tool.ToolParam;
 import io.agentscope.harness.agent.tool.search.WebSearchException;
 import io.agentscope.harness.agent.tool.search.WebSearchProvider;
 import io.agentscope.harness.agent.tool.search.WebSearchProviderFactory;
-import io.agentscope.harness.agent.tool.search.WebSearchProviderResolver;
 import io.agentscope.harness.agent.tool.search.WebSearchResult;
 import java.io.IOException;
 import java.net.URI;
@@ -76,9 +75,37 @@ public final class WebTools {
         return SHARED_DEFAULT_CLIENT;
     }
 
-    /** Returns the process-wide default client shared by web search providers and web tools. */
-    public static HttpClient defaultHttpClient() {
-        return SHARED_DEFAULT_CLIENT;
+    /**
+     * Sends a JSON search request using a borrowed client, or the shared client when null.
+     * Neither client is closed by this method.
+     */
+    public static HttpResponse<String> sendSearchRequest(
+            HttpClient client, URI endpoint, Duration timeout, String apiKey, String json) {
+        // JDK 的非法请求头异常会包含完整的值，必须先校验凭证。
+        if (apiKey == null
+                || apiKey.isEmpty()
+                || apiKey.chars().anyMatch(c -> c <= 32 || c >= 127)) {
+            throw WebSearchException.configurationError("Invalid search API key");
+        }
+        HttpRequest request =
+                HttpRequest.newBuilder(endpoint)
+                        .timeout(timeout)
+                        .header("Content-Type", "application/json")
+                        .header("Authorization", "Bearer " + apiKey)
+                        .POST(HttpRequest.BodyPublishers.ofString(json))
+                        .build();
+        HttpClient transport = client == null ? sharedDefaultHttpClient() : client;
+        String scope = endpoint.getHost();
+        try {
+            return transport.send(request, HttpResponse.BodyHandlers.ofString());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw WebSearchException.internalError(scope, "Web search was interrupted", null);
+        } catch (HttpTimeoutException e) {
+            throw WebSearchException.timeout(scope, "Web search timed out");
+        } catch (IOException e) {
+            throw WebSearchException.upstreamError(scope, true, "Web search transport failed");
+        }
     }
 
     private static String hostScope(String url) {
@@ -321,7 +348,7 @@ public final class WebTools {
                         .withMetadata(
                                 ToolErrorMetadata.of(e.getKind(), e.getScope(), e.isRetriable()));
             } catch (Exception e) {
-                return requestError("web_search failed: " + e.getMessage(), "", e);
+                return requestError("web_search failed", "", e);
             }
         }
     }

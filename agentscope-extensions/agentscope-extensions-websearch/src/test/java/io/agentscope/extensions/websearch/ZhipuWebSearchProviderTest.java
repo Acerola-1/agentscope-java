@@ -19,6 +19,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import io.agentscope.core.message.TextBlock;
 import io.agentscope.core.message.ToolErrorKind;
@@ -27,7 +30,10 @@ import io.agentscope.harness.agent.tool.WebTools;
 import io.agentscope.harness.agent.tool.search.WebSearchException;
 import io.agentscope.harness.agent.tool.search.WebSearchProvider;
 import io.agentscope.harness.agent.tool.search.WebSearchResult;
+import java.net.URI;
 import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.AfterEach;
@@ -80,8 +86,10 @@ class ZhipuWebSearchProviderTest {
         "429, 1113, UPSTREAM_ERROR, false",
         "200, 1302, RATE_LIMITED, true",
         "200, 1305, RATE_LIMITED, true",
-        "200, 1308, RATE_LIMITED, true",
-        "200, 1310, RATE_LIMITED, true",
+        "200, 1308, RATE_LIMITED, false",
+        "200, 1310, RATE_LIMITED, false",
+        "429, 1308, RATE_LIMITED, false",
+        "429, 1310, RATE_LIMITED, false",
         "200, 1210, INVALID_ARGUMENT, false",
         "200, 1213, INVALID_ARGUMENT, false",
         "200, 1214, INVALID_ARGUMENT, false",
@@ -179,5 +187,53 @@ class ZhipuWebSearchProviderTest {
                 .httpClient(HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build())
                 .endpoint(server.endpoint())
                 .envLookup(key -> null);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"ZAI_SEARCH_API_KEY,search-prime", "ZHIPU_SEARCH_API_KEY,search_std"})
+    void regionalFactorySendsCorrectEngine(String envName, String engine) throws Exception {
+        server.respond(200, "{\"search_result\":[]}");
+        HttpClient client = localClient();
+        var provider =
+                new ZhipuWebSearchProvider.Factory()
+                        .resolve(client, key -> key.equals(envName) ? "test" : null)
+                        .orElseThrow();
+        provider.search("q", 1);
+        assertEquals(engine, server.requestJson().path("search_engine").asText());
+    }
+
+    @Test
+    void explicitZaiEndpointUsesRegionalCredentialAndHonorsEngineOverride() throws Exception {
+        server.respond(200, "{\"search_result\":[]}");
+        var provider =
+                ZhipuWebSearchProvider.builder()
+                        .httpClient(localClient())
+                        .endpoint(ZhipuWebSearchProvider.ZAI_ENDPOINT)
+                        .envLookup(
+                                key ->
+                                        ZhipuWebSearchProvider.ZAI_API_KEY_ENV.equals(key)
+                                                ? "international"
+                                                : "domestic")
+                        .searchEngine("custom")
+                        .build();
+        provider.search("q", 1);
+        assertEquals("Bearer international", server.authorization());
+        assertEquals("custom", server.requestJson().path("search_engine").asText());
+    }
+
+    private HttpClient localClient() throws Exception {
+        HttpClient client = mock(HttpClient.class);
+        HttpClient local = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build();
+        when(client.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
+                .thenAnswer(
+                        invocation -> {
+                            HttpRequest original = invocation.getArgument(0);
+                            HttpRequest request =
+                                    HttpRequest.newBuilder(original, (name, value) -> true)
+                                            .uri(URI.create(server.endpoint()))
+                                            .build();
+                            return local.send(request, HttpResponse.BodyHandlers.ofString());
+                        });
+        return client;
     }
 }

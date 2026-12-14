@@ -24,7 +24,6 @@ import io.agentscope.harness.agent.tool.search.WebSearchResult;
 import java.net.http.HttpClient;
 import java.net.http.HttpResponse;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -32,7 +31,7 @@ import java.util.function.Function;
 
 /** Bocha-backed web search provider. */
 public final class BochaWebSearchProvider implements WebSearchProvider {
-    public static final String DEFAULT_ENDPOINT = "https://api.bochaai.com/v1/web-search";
+    public static final String DEFAULT_ENDPOINT = "https://api.bocha.cn/v1/web-search";
     public static final String API_KEY_ENV = "BOCHA_API_KEY";
 
     private final String apiKey;
@@ -48,7 +47,7 @@ public final class BochaWebSearchProvider implements WebSearchProvider {
 
     public BochaWebSearchProvider(String apiKey) {
         this.apiKey = apiKey;
-        this.httpClient = WebSearchHttpSupport.defaultHttpClient();
+        this.httpClient = null;
         this.endpoint = DEFAULT_ENDPOINT;
         this.requestTimeout = Duration.ofSeconds(30);
         this.freshness = "noLimit";
@@ -85,23 +84,24 @@ public final class BochaWebSearchProvider implements WebSearchProvider {
                     "Bocha", response.statusCode(), endpoint, body, key);
         }
         JsonNode root = WebSearchHttpSupport.readTree(body, endpoint, "Bocha");
-        int code = root == null ? 200 : root.path("code").asInt(200);
+        JsonNode rawCode = root.path("code");
+        int code = rawCode.isMissingNode() ? 200 : rawCode.asInt(-1);
+        if (!rawCode.isMissingNode() && !Integer.toString(code).equals(rawCode.asText())) {
+            throw WebSearchException.upstreamError(
+                    WebSearchHttpSupport.hostScope(endpoint), false, "Invalid Bocha status code");
+        }
         if (code != 200) {
             throw businessError(code, body, key);
         }
-        JsonNode results = root == null ? null : root.path("data").path("webPages").path("value");
-        if (results == null || !results.isArray() || results.isEmpty()) {
-            return List.of();
-        }
-        List<WebSearchResult> mapped = new ArrayList<>();
-        for (JsonNode result : results) {
-            mapped.add(
-                    new WebSearchResult(
-                            result.path("name").asText(""),
-                            result.path("url").asText(""),
-                            WebSearchHttpSupport.preferredText(result, "summary", "snippet")));
-        }
-        return List.copyOf(mapped);
+        JsonNode results = root.path("data").path("webPages").path("value");
+        return WebSearchHttpSupport.mapResults(
+                results,
+                endpoint,
+                result ->
+                        new WebSearchResult(
+                                result.path("name").textValue(),
+                                result.path("url").textValue(),
+                                WebSearchHttpSupport.preferredText(result, "summary", "snippet")));
     }
 
     private WebSearchException businessError(int code, String body, String key) {
@@ -149,7 +149,7 @@ public final class BochaWebSearchProvider implements WebSearchProvider {
 
     public static final class Builder {
         private String apiKey;
-        private HttpClient httpClient = WebSearchHttpSupport.defaultHttpClient();
+        private HttpClient httpClient;
         private String endpoint = DEFAULT_ENDPOINT;
         private Duration requestTimeout = Duration.ofSeconds(30);
         private String freshness = "noLimit";

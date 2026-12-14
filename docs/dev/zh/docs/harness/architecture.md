@@ -83,7 +83,7 @@ Tavily 仍内置在 `agentscope-harness` 中。模块化应用如需让 Bocha、
 | 优先级 | Provider | 专用环境变量 |
 |---|---|---|
 | 100 | Tavily | `TAVILY_API_KEY` |
-| 200 | Bocha | `BOCHA_API_KEY` |
+| 200 | [Bocha](https://docs.bocha.cn/guides/quickstart) | `BOCHA_API_KEY` |
 | 300 | 火山引擎 | `VOLCENGINE_SEARCH_API_KEY` |
 | 400 | DeepSeek | `DEEPSEEK_SEARCH_API_KEY` |
 | 500 | 智谱 / Z.AI | `ZHIPU_SEARCH_API_KEY` / `ZAI_SEARCH_API_KEY` |
@@ -91,6 +91,10 @@ Tavily 仍内置在 `agentscope-harness` 中。模块化应用如需让 Bocha、
 两个智谱凭证都未设置时，自动选择会跳过该 provider；两个都设置时，智谱工厂优先使用 `ZHIPU_SEARCH_API_KEY`。没有任何专用凭证匹配时，`web_search` 返回配置错误。自动选择不会读取共享模型 key `DEEPSEEK_API_KEY`、`ZHIPU_API_KEY`、`ZAI_API_KEY` 或 `VOLCENGINE_API_KEY`；请配置对应的专用搜索 key，或显式注入 provider。
 
 智谱的两个区域凭证分别路由到对应端点。`ZHIPU_SEARCH_API_KEY` 使用 BigModel 的 `https://open.bigmodel.cn/api/paas/v4/web_search`；`ZAI_SEARCH_API_KEY` 使用 Z.AI 的 `https://api.z.ai/api/paas/v4/web_search`。
+
+BigModel 默认使用 `search_std`，Z.AI 默认使用 `search-prime`。显式指定 `api.z.ai` 端点且未传入 Key 时，使用 `ZAI_SEARCH_API_KEY`。显式设置的 `searchEngine(...)` 优先。错误码 `1308` 和 `1310` 表示需要等待额度重置，工具返回 `RATE_LIMITED` 并将 `retriable` 设为 `false`。
+
+Tavily 的 HTTP 400 和 422 从 `UPSTREAM_ERROR` 调整为 `INVALID_ARGUMENT`。内置搜索服务返回空结果数组时，工具提示没有匹配项。响应结构异常时，工具返回 `UPSTREAM_ERROR`。请使用单行 API Key。工厂和搜索服务借用传入的 HTTP 客户端，不应关闭它。
 
 火山引擎使用 SearchInfinity / 豆包独立搜索 API 的 API key，请求端点为 `https://open.feedcoopapi.com/search_api/web_search`。`VOLCENGINE_SEARCH_API_KEY` 不是方舟 Responses API 的 key，也不是 IAM Access Key/Secret Key 对。该 provider 不调用 Ark Responses，也不使用 IAM AK/SK 签名。
 

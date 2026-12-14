@@ -18,7 +18,7 @@ package io.agentscope.harness.agent.tool.search;
 import io.agentscope.core.message.ToolErrorKind;
 import java.util.Objects;
 
-/** A web search failure with tool-compatible error metadata. */
+/** A web search failure with tool-compatible error metadata. Messages are visible to the model and must omit credentials. */
 public class WebSearchException extends RuntimeException {
     private final ToolErrorKind kind;
     private final String scope;

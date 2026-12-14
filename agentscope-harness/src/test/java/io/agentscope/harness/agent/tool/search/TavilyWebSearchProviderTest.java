@@ -20,6 +20,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -209,5 +212,44 @@ class TavilyWebSearchProviderTest {
 
     private String endpoint() {
         return "http://127.0.0.1:" + server.getAddress().getPort() + "/search";
+    }
+
+    @Test
+    void invalidCredentialDoesNotEscapeThroughHeaderException() {
+        var provider = providerBuilder().apiKey("private\ncredential").build();
+        var error = assertThrows(WebSearchException.class, () -> provider.search("q", 1));
+        assertEquals(ToolErrorKind.CONFIGURATION_ERROR, error.getKind());
+        assertFalse(error.getMessage().contains("private"));
+        assertNull(error.getCause());
+        assertEquals(0, requestCount.get());
+    }
+
+    @Test
+    void rejectsMissingResultsAndSkipsInvalidRows() {
+        var provider = providerBuilder().apiKey("key").build();
+        responseBody.set("{}");
+        assertEquals(
+                ToolErrorKind.UPSTREAM_ERROR,
+                assertThrows(WebSearchException.class, () -> provider.search("q", 1)).getKind());
+        responseBody.set("{\"results\":[null,{},42,{\"title\":\"valid\"}]}");
+        assertEquals(List.of(new WebSearchResult("valid", "", "")), provider.search("q", 1));
+    }
+
+    @Test
+    void interruptionRestoresFlagWithoutLeakingTransportDetails() throws Exception {
+        var client = mock(HttpClient.class);
+        when(client.send(any(), any()))
+                .thenThrow(new InterruptedException("Bearer private-secret"));
+        var provider = providerBuilder().apiKey("private-secret").httpClient(client).build();
+        try {
+            var error = assertThrows(WebSearchException.class, () -> provider.search("q", 1));
+            assertTrue(Thread.currentThread().isInterrupted());
+            assertEquals(ToolErrorKind.INTERNAL_ERROR, error.getKind());
+            assertFalse(error.isRetriable());
+            assertFalse(error.getMessage().contains("private-secret"));
+            assertNull(error.getCause());
+        } finally {
+            Thread.interrupted();
+        }
     }
 }

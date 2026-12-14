@@ -13,8 +13,12 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package io.agentscope.harness.agent.tool.search;
+package io.agentscope.harness.agent.tool;
 
+import io.agentscope.harness.agent.tool.search.TavilyWebSearchProvider;
+import io.agentscope.harness.agent.tool.search.WebSearchException;
+import io.agentscope.harness.agent.tool.search.WebSearchProvider;
+import io.agentscope.harness.agent.tool.search.WebSearchProviderFactory;
 import java.net.http.HttpClient;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -29,7 +33,7 @@ import java.util.ServiceLoader;
 import java.util.function.Function;
 
 /** Internal entry point for lazy web search provider discovery and selection. */
-public final class WebSearchProviderResolver {
+final class WebSearchProviderResolver {
 
     private static final Comparator<WebSearchProviderFactory> FACTORY_ORDER =
             Comparator.comparingInt(WebSearchProviderFactory::priority)
@@ -37,14 +41,14 @@ public final class WebSearchProviderResolver {
 
     private WebSearchProviderResolver() {}
 
-    public static WebSearchProvider lazy(HttpClient client, Function<String, String> envLookup) {
+    static WebSearchProvider lazy(HttpClient client, Function<String, String> envLookup) {
         Objects.requireNonNull(client, "client");
         Objects.requireNonNull(envLookup, "envLookup");
         return (query, maxResults) ->
                 select(discoverFactories(), client, envLookup).search(query, maxResults);
     }
 
-    public static WebSearchProvider lazy(
+    static WebSearchProvider lazy(
             HttpClient client,
             Function<String, String> envLookup,
             List<WebSearchProviderFactory> factories) {
@@ -55,12 +59,11 @@ public final class WebSearchProviderResolver {
     }
 
     /** Discovers and sorts all usable factories, always including the built-in Tavily factory. */
-    public static List<WebSearchProviderFactory> discoverFactories() {
+    static List<WebSearchProviderFactory> discoverFactories() {
         List<WebSearchProviderFactory> discovered = new ArrayList<>();
         ServiceLoader<WebSearchProviderFactory> loader =
                 ServiceLoader.load(WebSearchProviderFactory.class);
-        Iterator<ServiceLoader.Provider<WebSearchProviderFactory>> iterator =
-                loader.stream().iterator();
+        Iterator<WebSearchProviderFactory> iterator = loader.iterator();
         while (true) {
             boolean hasNext;
             try {
@@ -72,9 +75,9 @@ public final class WebSearchProviderResolver {
                 break;
             }
             try {
-                discovered.add(iterator.next().get());
+                discovered.add(iterator.next());
             } catch (ServiceConfigurationError | LinkageError e) {
-                // Skip only the broken declaration and continue with the remaining providers.
+                // 直接迭代时，无效声明由 next() 报错，后续工厂仍可加载。
             }
         }
         return mergeFactories(discovered);
@@ -84,7 +87,7 @@ public final class WebSearchProviderResolver {
             List<WebSearchProviderFactory> factories) {
         Objects.requireNonNull(factories, "factories");
         Map<String, WebSearchProviderFactory> byId = new LinkedHashMap<>();
-        WebSearchProviderFactory tavily = new TavilyWebSearchProvider.Factory();
+        WebSearchProviderFactory tavily = new TavilyFactory();
         byId.put(tavily.id(), tavily);
         for (WebSearchProviderFactory factory : factories) {
             if (factory != null) {
@@ -111,5 +114,28 @@ public final class WebSearchProviderResolver {
                         + " TAVILY_API_KEY, BOCHA_API_KEY, VOLCENGINE_SEARCH_API_KEY,"
                         + " DEEPSEEK_SEARCH_API_KEY, ZHIPU_SEARCH_API_KEY, or ZAI_SEARCH_API_KEY,"
                         + " or inject a WebSearchProvider explicitly.");
+    }
+
+    private static final class TavilyFactory implements WebSearchProviderFactory {
+        @Override
+        public String id() {
+            return "tavily";
+        }
+
+        @Override
+        public int priority() {
+            return 100;
+        }
+
+        @Override
+        public Optional<WebSearchProvider> resolve(
+                HttpClient client, Function<String, String> envLookup) {
+            String key = envLookup.apply(TavilyWebSearchProvider.API_KEY_ENV);
+            if (key == null || key.isBlank()) {
+                return Optional.empty();
+            }
+            return Optional.of(
+                    TavilyWebSearchProvider.builder().apiKey(key).httpClient(client).build());
+        }
     }
 }

@@ -16,6 +16,7 @@
 package io.agentscope.harness.agent.tool;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -28,7 +29,6 @@ import io.agentscope.core.message.ToolErrorMetadata;
 import io.agentscope.core.message.ToolResultBlock;
 import io.agentscope.core.message.ToolResultState;
 import io.agentscope.harness.agent.tool.search.WebSearchProviderFactory;
-import io.agentscope.harness.agent.tool.search.WebSearchProviderResolver;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -37,6 +37,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class WebSearchSpiAutoSelectionTest {
     private final AtomicReference<HttpRequest> lastRequest = new AtomicReference<>();
@@ -54,7 +55,7 @@ class WebSearchSpiAutoSelectionTest {
     @ParameterizedTest(name = "{0} selects {1}")
     @CsvSource({
         "TAVILY_API_KEY, tavily, api.tavily.com",
-        "BOCHA_API_KEY, bocha, api.bochaai.com",
+        "BOCHA_API_KEY, bocha, api.bocha.cn",
         "VOLCENGINE_SEARCH_API_KEY, volcengine, open.feedcoopapi.com",
         "DEEPSEEK_SEARCH_API_KEY, deepseek, api.deepseek.com",
         "ZHIPU_SEARCH_API_KEY, zhipu, open.bigmodel.cn"
@@ -168,5 +169,30 @@ class WebSearchSpiAutoSelectionTest {
         assertEquals(ToolResultState.SUCCESS, result.getState());
         String text = ((TextBlock) result.getOutput().get(0)).getText();
         assertTrue(text.contains(expected), text);
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "TAVILY_API_KEY",
+                "BOCHA_API_KEY",
+                "VOLCENGINE_SEARCH_API_KEY",
+                "DEEPSEEK_SEARCH_API_KEY",
+                "ZHIPU_SEARCH_API_KEY",
+                "ZAI_SEARCH_API_KEY"
+            })
+    void rejectsMalformedKeyBeforeSending(String name) throws Exception {
+        var tool =
+                new WebTools.WebSearchTool(
+                        mockClient(),
+                        key -> name.equals(key) ? "first-secret\nsecond-secret" : null);
+        var result = tool.webSearch("q", 1);
+        assertEquals(ToolResultState.ERROR, result.getState());
+        assertEquals(
+                ToolErrorKind.CONFIGURATION_ERROR.getValue(),
+                result.getMetadata().get(ToolErrorMetadata.METADATA_ERROR_KIND));
+        String message = ((TextBlock) result.getOutput().get(0)).getText();
+        assertFalse(message.contains("secret") || message.contains("Bearer"));
+        assertNull(lastRequest.get());
     }
 }

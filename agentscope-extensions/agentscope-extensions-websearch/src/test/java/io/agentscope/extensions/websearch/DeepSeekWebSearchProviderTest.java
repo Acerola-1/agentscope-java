@@ -20,7 +20,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.agentscope.core.message.TextBlock;
 import io.agentscope.core.message.ToolErrorKind;
+import io.agentscope.harness.agent.tool.WebTools;
 import io.agentscope.harness.agent.tool.search.WebSearchException;
 import io.agentscope.harness.agent.tool.search.WebSearchResult;
 import java.net.http.HttpClient;
@@ -101,5 +103,24 @@ class DeepSeekWebSearchProviderTest {
                 .httpClient(HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build())
                 .endpoint(server.endpoint())
                 .envLookup(key -> null);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "null", "{}", "{\"results\":{}}", "{\"results\":[null,{},42]}"})
+    void invalidEnvelopeDoesNotLookLikeAnEmptySearch(String body) {
+        server.respond(200, body);
+        var provider = providerBuilder().apiKey("key").build();
+        var error = assertThrows(WebSearchException.class, () -> provider.search("q", 1));
+        assertEquals(ToolErrorKind.UPSTREAM_ERROR, error.getKind());
+        assertEquals("127.0.0.1", error.getScope());
+        assertFalse(error.isRetriable());
+    }
+
+    @Test
+    void badRowsDoNotUseUpTheToolLimit() {
+        server.respond(200, "{\"results\":[null,{},false,{\"title\":\"valid\"}]}");
+        var provider = providerBuilder().apiKey("key").build();
+        var result = WebTools.WebSearchTool.withProvider(provider).webSearch("q", 1);
+        assertEquals("1. valid", ((TextBlock) result.getOutput().get(0)).getText());
     }
 }

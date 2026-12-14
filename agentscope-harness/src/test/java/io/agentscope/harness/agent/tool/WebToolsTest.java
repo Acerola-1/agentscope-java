@@ -84,7 +84,8 @@ class WebToolsTest {
     @Test
     void missingSearchCredentialIsAToolError() {
         WebTools.WebSearchTool tool =
-                new WebTools.WebSearchTool(WebTools.defaultHttpClient(), key -> null, List.of());
+                new WebTools.WebSearchTool(
+                        WebTools.sharedDefaultHttpClient(), key -> null, List.of());
         ToolResultBlock result = call(tool, "web_search", Map.of("query", "industry"));
         assertNotNull(result);
         assertEquals(ToolResultState.ERROR, result.getState());
@@ -96,7 +97,9 @@ class WebToolsTest {
         HttpClient client = WebTools.createDefaultHttpClient();
         // No version pinned: JDK default HTTP/2 preferred, automatic HTTP/1.1 fallback.
         assertEquals(HttpClient.Version.HTTP_2, client.version());
-        assertSame(WebTools.sharedDefaultHttpClient(), WebTools.defaultHttpClient());
+        assertSame(WebTools.sharedDefaultHttpClient(), WebTools.sharedDefaultHttpClient());
+        assertThrows(
+                NoSuchMethodException.class, () -> WebTools.class.getMethod("defaultHttpClient"));
     }
 
     @Test
@@ -342,7 +345,8 @@ class WebToolsTest {
                         factory("b-provider", 100, "B_SEARCH_KEY"),
                         factory("a-provider", 100, "A_SEARCH_KEY"));
         WebTools.WebSearchTool tool =
-                new WebTools.WebSearchTool(WebTools.defaultHttpClient(), key -> "key", factories);
+                new WebTools.WebSearchTool(
+                        WebTools.sharedDefaultHttpClient(), key -> "key", factories);
 
         String output = assertText(tool.webSearch("query", 5), ToolResultState.SUCCESS);
 
@@ -353,7 +357,7 @@ class WebToolsTest {
     void serviceLoaderDiscoversHigherPriorityProvider() {
         WebTools.WebSearchTool tool =
                 new WebTools.WebSearchTool(
-                        WebTools.defaultHttpClient(),
+                        WebTools.sharedDefaultHttpClient(),
                         key -> {
                             if ("TEST_WEB_SEARCH_API_KEY".equals(key)
                                     || "TAVILY_API_KEY".equals(key)) {
@@ -373,7 +377,7 @@ class WebToolsTest {
                 List.of("DEEPSEEK_API_KEY", "ZHIPU_API_KEY", "ZAI_API_KEY", "VOLCENGINE_API_KEY");
         WebTools.WebSearchTool tool =
                 new WebTools.WebSearchTool(
-                        WebTools.defaultHttpClient(),
+                        WebTools.sharedDefaultHttpClient(),
                         key -> sharedKeys.contains(key) ? "key" : null);
 
         ToolResultBlock result = tool.webSearch("query", 5);
@@ -464,5 +468,17 @@ class WebToolsTest {
         } finally {
             server.stop(0);
         }
+    }
+
+    @Test
+    void unexpectedProviderMessageIsNotSentToModel() {
+        var tool =
+                WebTools.WebSearchTool.withProvider(
+                        (q, n) -> {
+                            throw new IllegalArgumentException(
+                                    "Authorization: Bearer private-token");
+                        });
+        var result = tool.webSearch("q", 1);
+        assertEquals("Error: web_search failed", assertText(result, ToolResultState.ERROR));
     }
 }

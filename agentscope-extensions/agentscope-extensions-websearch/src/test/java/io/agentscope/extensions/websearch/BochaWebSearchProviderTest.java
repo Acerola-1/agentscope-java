@@ -72,7 +72,7 @@ class BochaWebSearchProviderTest {
     @ParameterizedTest(name = "maxResults={0} sends {1}")
     @CsvSource({"1, 1", "60, 50", "0, 5", "-1, 5"})
     void clampsResultCount(int maxResults, int expected) throws Exception {
-        server.respond(200, "{\"code\":200}");
+        server.respond(200, "{\"code\":200,\"data\":{\"webPages\":{\"value\":[]}}}");
         providerBuilder().apiKey("key").build().search("query", maxResults);
         assertEquals(expected, server.requestJson().path("count").asInt());
     }
@@ -158,5 +158,28 @@ class BochaWebSearchProviderTest {
                 .httpClient(HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build())
                 .endpoint(server.endpoint())
                 .envLookup(key -> null);
+    }
+
+    @Test
+    void rejectsUnrecognizedBusinessCodeEvenWithAnEmptyArray() {
+        server.respond(200, "{\"code\":\"InvalidApiKey\",\"data\":{\"webPages\":{\"value\":[]}}}");
+        var provider = providerBuilder().apiKey("key").build();
+        var error = assertThrows(WebSearchException.class, () -> provider.search("q", 1));
+        assertEquals(ToolErrorKind.UPSTREAM_ERROR, error.getKind());
+        assertFalse(error.isRetriable());
+    }
+
+    @Test
+    void echoedAuthorizationHeaderIsNotReported() {
+        server.respond(401, "Authorization: Bearer private-secret");
+        var provider =
+                BochaWebSearchProvider.builder()
+                        .endpoint(server.endpoint())
+                        .apiKey("private-secret")
+                        .build();
+        var failure = assertThrows(WebSearchException.class, () -> provider.search("q", 1));
+        assertFalse(failure.getMessage().contains("Authorization"));
+        assertFalse(failure.getMessage().contains("Bearer"));
+        assertFalse(failure.getMessage().contains("private-secret"));
     }
 }

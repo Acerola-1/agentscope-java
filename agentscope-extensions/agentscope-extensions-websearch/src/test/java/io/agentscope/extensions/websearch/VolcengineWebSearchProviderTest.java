@@ -70,7 +70,7 @@ class VolcengineWebSearchProviderTest {
         assertEquals("agentscope", server.requestJson().path("Query").asText());
         assertEquals("web", server.requestJson().path("SearchType").asText());
         assertEquals(50, server.requestJson().path("Count").asInt());
-        assertTrue(server.requestJson().path("NeedSummary").asBoolean());
+        assertFalse(server.requestJson().has("NeedSummary"));
     }
 
     @Test
@@ -153,5 +153,15 @@ class VolcengineWebSearchProviderTest {
                 .httpClient(HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build())
                 .endpoint(server.endpoint())
                 .envLookup(key -> null);
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {10400, 10402, 10500, 10501})
+    void classifiesDocumentedCodes(int code) {
+        boolean temporary = code >= 10500;
+        ToolErrorKind kind =
+                temporary ? ToolErrorKind.UPSTREAM_ERROR : ToolErrorKind.INVALID_ARGUMENT;
+        assertBusinessError("{\"CodeN\":" + code + "}", kind, temporary);
+        assertBusinessError("{\"Code\":\"" + code + "\"}", kind, temporary);
     }
 }

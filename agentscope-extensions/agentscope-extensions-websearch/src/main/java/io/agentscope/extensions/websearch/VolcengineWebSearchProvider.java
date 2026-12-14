@@ -24,7 +24,6 @@ import io.agentscope.harness.agent.tool.search.WebSearchResult;
 import java.net.http.HttpClient;
 import java.net.http.HttpResponse;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -49,7 +48,7 @@ public final class VolcengineWebSearchProvider implements WebSearchProvider {
 
     public VolcengineWebSearchProvider(String apiKey) {
         this.apiKey = apiKey;
-        this.httpClient = WebSearchHttpSupport.defaultHttpClient();
+        this.httpClient = null;
         this.endpoint = DEFAULT_ENDPOINT;
         this.requestTimeout = Duration.ofSeconds(30);
         this.envLookup = System::getenv;
@@ -74,7 +73,6 @@ public final class VolcengineWebSearchProvider implements WebSearchProvider {
         payload.put("Query", query);
         payload.put("SearchType", "web");
         payload.put("Count", WebSearchHttpSupport.resultCount(maxResults));
-        payload.put("NeedSummary", true);
         HttpResponse<String> response =
                 WebSearchHttpSupport.post(
                         httpClient, endpoint, requestTimeout, key, payload, "Volcengine");
@@ -84,23 +82,19 @@ public final class VolcengineWebSearchProvider implements WebSearchProvider {
                     "Volcengine", response.statusCode(), endpoint, body, key);
         }
         JsonNode root = WebSearchHttpSupport.readTree(body, endpoint, "Volcengine");
-        JsonNode error = root == null ? null : root.path("ResponseMetadata").path("Error");
+        JsonNode error = root.path("ResponseMetadata").path("Error");
         if (hasError(error)) {
             throw businessError(error, body, key);
         }
-        JsonNode results = root == null ? null : root.path("Result").path("WebResults");
-        if (results == null || !results.isArray() || results.isEmpty()) {
-            return List.of();
-        }
-        List<WebSearchResult> mapped = new ArrayList<>();
-        for (JsonNode result : results) {
-            mapped.add(
-                    new WebSearchResult(
-                            result.path("Title").asText(""),
-                            result.path("Url").asText(""),
-                            WebSearchHttpSupport.preferredText(result, "Summary", "Snippet")));
-        }
-        return List.copyOf(mapped);
+        JsonNode results = root.path("Result").path("WebResults");
+        return WebSearchHttpSupport.mapResults(
+                results,
+                endpoint,
+                result ->
+                        new WebSearchResult(
+                                result.path("Title").textValue(),
+                                result.path("Url").textValue(),
+                                WebSearchHttpSupport.preferredText(result, "Summary", "Snippet")));
     }
 
     private static boolean hasError(JsonNode error) {
@@ -129,7 +123,17 @@ public final class VolcengineWebSearchProvider implements WebSearchProvider {
         if ("700429".equals(codeN) || "700429".equals(code)) {
             return WebSearchException.rateLimited(scope, message);
         }
-        if ("InvalidParameter".equalsIgnoreCase(code)
+        if ("10500".equals(codeN)
+                || "10501".equals(codeN)
+                || "10500".equals(code)
+                || "10501".equals(code)) {
+            return WebSearchException.upstreamError(scope, true, message);
+        }
+        if ("10400".equals(codeN)
+                || "10402".equals(codeN)
+                || "10400".equals(code)
+                || "10402".equals(code)
+                || "InvalidParameter".equalsIgnoreCase(code)
                 || "MissingParameter".equalsIgnoreCase(code)) {
             return WebSearchException.invalidArgument(scope, message);
         }
@@ -174,7 +178,7 @@ public final class VolcengineWebSearchProvider implements WebSearchProvider {
 
     public static final class Builder {
         private String apiKey;
-        private HttpClient httpClient = WebSearchHttpSupport.defaultHttpClient();
+        private HttpClient httpClient;
         private String endpoint = DEFAULT_ENDPOINT;
         private Duration requestTimeout = Duration.ofSeconds(30);
         private Function<String, String> envLookup = System::getenv;

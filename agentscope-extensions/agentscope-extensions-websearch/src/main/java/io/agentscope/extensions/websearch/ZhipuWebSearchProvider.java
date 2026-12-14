@@ -17,14 +17,15 @@ package io.agentscope.extensions.websearch;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.agentscope.core.message.ToolErrorKind;
 import io.agentscope.harness.agent.tool.search.WebSearchException;
 import io.agentscope.harness.agent.tool.search.WebSearchProvider;
 import io.agentscope.harness.agent.tool.search.WebSearchProviderFactory;
 import io.agentscope.harness.agent.tool.search.WebSearchResult;
+import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpResponse;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -40,6 +41,7 @@ public final class ZhipuWebSearchProvider implements WebSearchProvider {
     public static final String ZAI_API_KEY_ENV = "ZAI_SEARCH_API_KEY";
 
     private final String apiKey;
+    private final String keyEnvironment;
     private final HttpClient httpClient;
     private final String endpoint;
     private final Duration requestTimeout;
@@ -51,12 +53,7 @@ public final class ZhipuWebSearchProvider implements WebSearchProvider {
     }
 
     public ZhipuWebSearchProvider(String apiKey) {
-        this.apiKey = apiKey;
-        this.httpClient = WebSearchHttpSupport.defaultHttpClient();
-        this.endpoint = DEFAULT_ENDPOINT;
-        this.requestTimeout = Duration.ofSeconds(30);
-        this.searchEngine = "search_std";
-        this.envLookup = System::getenv;
+        this(builder().apiKey(apiKey));
     }
 
     private ZhipuWebSearchProvider(Builder builder) {
@@ -64,7 +61,11 @@ public final class ZhipuWebSearchProvider implements WebSearchProvider {
         this.httpClient = builder.httpClient;
         this.endpoint = builder.endpoint;
         this.requestTimeout = builder.requestTimeout;
-        this.searchEngine = builder.searchEngine;
+        boolean international = "api.z.ai".equalsIgnoreCase(URI.create(endpoint).getHost());
+        this.keyEnvironment = international ? ZAI_API_KEY_ENV : API_KEY_ENV;
+        this.searchEngine =
+                Objects.requireNonNullElse(
+                        builder.searchEngine, international ? "search-prime" : "search_std");
         this.envLookup = builder.envLookup;
     }
 
@@ -74,7 +75,7 @@ public final class ZhipuWebSearchProvider implements WebSearchProvider {
 
     @Override
     public List<WebSearchResult> search(String query, int maxResults) {
-        String key = WebSearchHttpSupport.apiKey(apiKey, envLookup, API_KEY_ENV);
+        String key = WebSearchHttpSupport.apiKey(apiKey, envLookup, keyEnvironment);
         ObjectNode payload = WebSearchHttpSupport.MAPPER.createObjectNode();
         payload.put("search_query", query);
         payload.put("search_engine", searchEngine);
@@ -93,26 +94,22 @@ public final class ZhipuWebSearchProvider implements WebSearchProvider {
             }
             throw e;
         }
-        JsonNode error = root == null ? null : root.path("error");
+        JsonNode error = root.path("error");
         if (hasError(error)) {
             throw businessError(status, error, body, key);
         }
         if (status != 200) {
             throw WebSearchHttpSupport.statusError("Zhipu", status, endpoint, body, key);
         }
-        JsonNode results = root == null ? null : root.path("search_result");
-        if (results == null || !results.isArray() || results.isEmpty()) {
-            return List.of();
-        }
-        List<WebSearchResult> mapped = new ArrayList<>();
-        for (JsonNode result : results) {
-            mapped.add(
-                    new WebSearchResult(
-                            result.path("title").asText(""),
-                            result.path("link").asText(""),
-                            result.path("content").asText("")));
-        }
-        return List.copyOf(mapped);
+        JsonNode results = root.path("search_result");
+        return WebSearchHttpSupport.mapResults(
+                results,
+                endpoint,
+                result ->
+                        new WebSearchResult(
+                                result.path("title").textValue(),
+                                result.path("link").textValue(),
+                                result.path("content").textValue()));
     }
 
     private static boolean hasError(JsonNode error) {
@@ -135,10 +132,10 @@ public final class ZhipuWebSearchProvider implements WebSearchProvider {
         if ("1113".equals(code)) {
             return WebSearchException.upstreamError(scope, false, message);
         }
-        if ("1302".equals(code)
-                || "1305".equals(code)
-                || "1308".equals(code)
-                || "1310".equals(code)) {
+        if ("1308".equals(code) || "1310".equals(code)) {
+            return new WebSearchException(ToolErrorKind.RATE_LIMITED, scope, false, message);
+        }
+        if ("1302".equals(code) || "1305".equals(code)) {
             return WebSearchException.rateLimited(scope, message);
         }
         if ("1210".equals(code) || "1213".equals(code) || "1214".equals(code)) {
@@ -201,10 +198,10 @@ public final class ZhipuWebSearchProvider implements WebSearchProvider {
 
     public static final class Builder {
         private String apiKey;
-        private HttpClient httpClient = WebSearchHttpSupport.defaultHttpClient();
+        private HttpClient httpClient;
         private String endpoint = DEFAULT_ENDPOINT;
         private Duration requestTimeout = Duration.ofSeconds(30);
-        private String searchEngine = "search_std";
+        private String searchEngine;
         private Function<String, String> envLookup = System::getenv;
 
         private Builder() {}

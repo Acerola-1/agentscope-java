@@ -27,5 +27,6 @@ public interface WebSearchProviderFactory {
     /** Lower values are selected first; ties are broken by {@link #id()}. */
     int priority();
 
+    /** The supplied HTTP client is borrowed. Factories and providers must not close it. */
     Optional<WebSearchProvider> resolve(HttpClient client, Function<String, String> envLookup);
 }

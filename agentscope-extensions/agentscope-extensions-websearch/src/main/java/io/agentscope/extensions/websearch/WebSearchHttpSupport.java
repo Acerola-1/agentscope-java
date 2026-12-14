@@ -20,13 +20,14 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.agentscope.harness.agent.tool.WebTools;
 import io.agentscope.harness.agent.tool.search.WebSearchException;
-import java.io.IOException;
+import io.agentscope.harness.agent.tool.search.WebSearchResult;
 import java.net.URI;
 import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.net.http.HttpTimeoutException;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.function.Function;
 
@@ -34,10 +35,6 @@ final class WebSearchHttpSupport {
     static final ObjectMapper MAPPER = new ObjectMapper();
 
     private WebSearchHttpSupport() {}
-
-    static HttpClient defaultHttpClient() {
-        return WebTools.defaultHttpClient();
-    }
 
     static String apiKey(
             String explicitKey, Function<String, String> envLookup, String environmentKey) {
@@ -82,28 +79,15 @@ final class WebSearchHttpSupport {
             String provider) {
         String scope = hostScope(endpoint);
         try {
-            HttpRequest request =
-                    HttpRequest.newBuilder()
-                            .uri(URI.create(endpoint))
-                            .timeout(timeout)
-                            .header("Content-Type", "application/json")
-                            .header("Authorization", "Bearer " + apiKey)
-                            .POST(
-                                    HttpRequest.BodyPublishers.ofString(
-                                            MAPPER.writeValueAsString(payload)))
-                            .build();
-            return client.send(request, HttpResponse.BodyHandlers.ofString());
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw WebSearchException.internalError(scope, provider + " search was interrupted", e);
-        } catch (HttpTimeoutException e) {
-            throw WebSearchException.timeout(scope, provider + " search timed out", e);
+            return WebTools.sendSearchRequest(
+                    client,
+                    URI.create(endpoint),
+                    timeout,
+                    apiKey,
+                    MAPPER.writeValueAsString(payload));
         } catch (JsonProcessingException e) {
             throw WebSearchException.upstreamError(
                     scope, false, provider + " request JSON processing failed");
-        } catch (IOException e) {
-            throw WebSearchException.upstreamError(
-                    scope, true, provider + " search transport failed", e);
         }
     }
 
@@ -136,7 +120,10 @@ final class WebSearchHttpSupport {
 
     static String errorBody(String body, String apiKey) {
         String value = body == null ? "" : body;
-        String sanitized = apiKey.isEmpty() ? value : value.replace(apiKey, "[redacted]");
+        if (value.toLowerCase(Locale.ROOT).contains("authorization")) {
+            return "[redacted]";
+        }
+        String sanitized = value.replace(apiKey, "[redacted]");
         String normalized = sanitized.replaceAll("\\s+", " ").strip();
         return normalized.length() <= 400 ? normalized : normalized.substring(0, 400);
     }
@@ -150,8 +137,28 @@ final class WebSearchHttpSupport {
         return response.body() == null ? "" : response.body();
     }
 
+    static List<WebSearchResult> mapResults(
+            JsonNode results, String endpoint, Function<JsonNode, WebSearchResult> mapper) {
+        if (!results.isArray()) {
+            throw WebSearchException.upstreamError(
+                    hostScope(endpoint), false, "Invalid search result array");
+        }
+        List<WebSearchResult> mapped = new ArrayList<>();
+        for (JsonNode result : results) {
+            WebSearchResult entry = mapper.apply(result);
+            if (!entry.title().isBlank() || !entry.url().isBlank() || !entry.snippet().isBlank()) {
+                mapped.add(entry);
+            }
+        }
+        if (!results.isEmpty() && mapped.isEmpty()) {
+            throw WebSearchException.upstreamError(
+                    hostScope(endpoint), false, "No valid search result entries");
+        }
+        return List.copyOf(mapped);
+    }
+
     static String preferredText(JsonNode node, String primary, String fallback) {
-        String value = node.path(primary).asText("");
-        return value.isBlank() ? node.path(fallback).asText("") : value;
+        String value = node.path(primary).textValue();
+        return value == null || value.isBlank() ? node.path(fallback).textValue() : value;
     }
 }
