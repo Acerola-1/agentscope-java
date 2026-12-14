@@ -2,12 +2,12 @@
 
 ## Purpose
 
-Defines the pluggable `WebSearchProvider` contract and `ServiceLoader` discovery SPI in `agentscope-harness`, `HarnessAgent.Builder` injection and subagent inheritance, backward-compatible Tavily support, and domestic search providers (Bocha, Volcengine, DeepSeek, Zhipu) in `agentscope-extensions-websearch` while preserving the `web_search` tool schema, output format, and `ToolErrorKind` error semantics.
+Defines the pluggable `WebSearchProvider` contract and `ServiceLoader` discovery SPI in `agentscope-harness`, `HarnessAgent.Builder` injection and subagent inheritance, backward-compatible Tavily support, and domestic search providers (Bocha, Volcengine, DeepSeek, Zhipu) in `agentscope-extensions-websearch` while preserving the `web_search` tool schema, output format, and structured error metadata.
 
 ## ADDED Requirements
 
 ### Requirement: Pluggable WebSearchProvider contract and preserved web_search tool schema
-The system SHALL expose a thread-safe `@FunctionalInterface` `WebSearchProvider` in `io.agentscope.harness.agent.tool.search` returning normalized `(title, url, snippet)` `WebSearchResult` records for `(query, maxResults)`, and `WebTools.WebSearchTool` SHALL delegate to it without changing the `web_search` tool name, `(query, max_results)` parameter schema, default/max result bounds (`5`/`10`), numbered text output format, or existing `WebSearchTool()` / `WebSearchTool(HttpClient)` constructor signatures.
+The system SHALL preserve the web_search schema, constructors and successful output while delegating to a thread-safe WebSearchProvider returning normalized WebSearchResult records. Default and maximum tool limits are 5 and 10.
 
 #### Scenario: Custom provider supplies normalized results
 - **WHEN** `web_search` is invoked with `WebSearchTool.withProvider(provider)` returning results
@@ -41,7 +41,7 @@ The system SHALL expose a thread-safe `@FunctionalInterface` `WebSearchProvider`
 - **THEN** the auto-selected provider discovered via `WebSearchProviderFactory` executes HTTP requests using `customClient`
 
 ### Requirement: ServiceLoader SPI discovery and dedicated environment key auto-selection
-`agentscope-harness` SHALL define a `WebSearchProviderFactory` SPI (`id()`, `priority()`, `resolve(HttpClient, Function<String, String>)`) discovered lazily via `ServiceLoader` (skipping broken provider declarations safely) alongside the built-in Tavily factory (`priority = 100`). When no explicit `WebSearchProvider` is injected, `web_search` SHALL select the lowest-priority-value factory whose dedicated search environment key is configured (`TAVILY_API_KEY` [100] -> `BOCHA_API_KEY` [200] -> `VOLCENGINE_SEARCH_API_KEY` [300] -> `DEEPSEEK_SEARCH_API_KEY` [400] -> `ZHIPU_SEARCH_API_KEY` / `ZAI_SEARCH_API_KEY` [500] when `agentscope-extensions-websearch` is on the classpath), and SHALL return `CONFIGURATION_ERROR` when none match.
+Harness SHALL discover WebSearchProviderFactory implementations lazily via ServiceLoader, skip broken declarations and select the lowest priority with dedicated credentials. The priority order is Tavily (100), Bocha (200), Volcengine (300), DeepSeek (400), Zhipu or Z.AI (500). Missing credentials SHALL produce CONFIGURATION_ERROR.
 
 #### Scenario: Priority order selects highest-priority configured factory
 - **WHEN** `agentscope-extensions-websearch` is on the classpath and multiple dedicated search keys are set
@@ -67,7 +67,7 @@ The system SHALL expose a thread-safe `@FunctionalInterface` `WebSearchProvider`
 - **THEN** it posts JSON with `"max_results": 20` and `Authorization: Bearer <key>`, and maps `content` to `snippet`
 
 ### Requirement: Bocha search provider in agentscope-extensions-websearch
-`BochaWebSearchProvider` SHALL send `POST` requests to `https://api.bochaai.com/v1/web-search` with Bearer `BOCHA_API_KEY` and `{"query", "summary": true, "count", "freshness": "noLimit"}` (clamping `count` to `1..50`), inspecting top-level JSON `code` even on HTTP 200 and mapping `data.webPages.value[].{name, url, summary/snippet}` to normalized results.
+`BochaWebSearchProvider` SHALL send `POST` requests to `https://api.bocha.cn/v1/web-search` with Bearer `BOCHA_API_KEY` and `{"query", "summary": true, "count", "freshness": "noLimit"}` (clamping `count` to `1..50`), inspecting top-level JSON `code` even on HTTP 200 and mapping `data.webPages.value[].{name, url, summary/snippet}` to normalized results.
 
 #### Scenario: Bocha webPages mapping with summary fallback
 - **WHEN** Bocha returns HTTP 200 with `"code": 200` and `data.webPages.value[]` entries containing `name`, `url`, `summary`, and `snippet`
@@ -78,7 +78,7 @@ The system SHALL expose a thread-safe `@FunctionalInterface` `WebSearchProvider`
 - **THEN** `BochaWebSearchProvider` throws `WebSearchException` mapped to `RATE_LIMITED`, `INVALID_ARGUMENT`, or non-retriable `UPSTREAM_ERROR` rather than returning `"No results."`
 
 ### Requirement: Volcengine search provider in agentscope-extensions-websearch
-`VolcengineWebSearchProvider` SHALL send `POST` requests to `https://open.feedcoopapi.com/search_api/web_search` with Bearer `VOLCENGINE_SEARCH_API_KEY` and `{"Query", "SearchType": "web", "Count", "NeedSummary": true}` (clamping `Count` to `1..50`), inspecting `ResponseMetadata.Error` (`CodeN`, `Code`, `Message`) even on HTTP 200, and mapping `Result.WebResults[].{Title, Url, Summary/Snippet}` to normalized results.
+`VolcengineWebSearchProvider` SHALL send `POST` requests to `https://open.feedcoopapi.com/search_api/web_search` with Bearer `VOLCENGINE_SEARCH_API_KEY` and `{"Query", "SearchType": "web", "Count"}` (clamping `Count` to `1..50`), inspecting `ResponseMetadata.Error` (`CodeN`, `Code`, `Message`) even on HTTP 200, and mapping `Result.WebResults[].{Title, Url, Summary/Snippet}` to normalized results.
 
 #### Scenario: Volcengine WebResults mapping ignores absent or empty Error object
 - **WHEN** Volcengine returns HTTP 200 with `ResponseMetadata.Error` absent, `null`, or empty (`{"Code": "", "Message": ""}`) and `Result.WebResults[]`
@@ -100,7 +100,7 @@ The system SHALL expose a thread-safe `@FunctionalInterface` `WebSearchProvider`
 - **THEN** `DeepSeekWebSearchProvider` throws `WebSearchException` with `ToolErrorKind.INVALID_ARGUMENT`, `hostScope`, and `retriable = false`
 
 ### Requirement: Zhipu search provider in agentscope-extensions-websearch with regional routing
-`ZhipuWebSearchProvider` SHALL send `POST` requests directly via JDK `HttpClient` to `https://open.bigmodel.cn/api/paas/v4/web_search` (for `ZHIPU_SEARCH_API_KEY` / default) or `https://api.z.ai/api/paas/v4/web_search` (when auto-resolved from `ZAI_SEARCH_API_KEY` or configured via `builder().endpoint(...)`), with Bearer auth, `search_query`, `search_engine` (default `search_std`, configurable e.g. `search_pro`), and `count` (`1..50`), mapping `search_result[].{title, link, content}` to `(title, url, snippet)`.
+The provider SHALL POST search_query, search_engine and count (1..50) with Bearer auth to BigModel or Z.AI. Default engines are search_std and search-prime respectively. An explicit engine takes precedence. Map search_result title, link and content to title, URL and snippet.
 
 #### Scenario: Zhipu configurable engine and response mapping
 - **WHEN** `ZhipuWebSearchProvider` is configured with `search_pro` and receives `search_result[]`
@@ -110,21 +110,44 @@ The system SHALL expose a thread-safe `@FunctionalInterface` `WebSearchProvider`
 - **WHEN** `ZHIPU_SEARCH_API_KEY` is unset and `ZAI_SEARCH_API_KEY` is set during auto-selection
 - **THEN** the Zhipu factory resolves `ZhipuWebSearchProvider` targeting `https://api.z.ai/api/paas/v4/web_search` rather than `open.bigmodel.cn`
 
+#### Scenario: Explicit international endpoint without an explicit credential
+- **WHEN** a builder targets api.z.ai and both regional environment keys are configured
+- **THEN** send only ZAI_SEARCH_API_KEY and honor the explicitly configured engine
+
 #### Scenario: Zhipu error.code classification distinguishes balance vs rate limit
-- **WHEN** Zhipu returns JSON `{"error": {"code": "1113", ...}}` (even with HTTP 429) vs `"1302"`/`"1305"`/`"1308"`/`"1310"` vs `"1210"`/`"1213"`/`"1214"`
-- **THEN** `"1113"` maps to `UPSTREAM_ERROR` (`retriable = false`), `"1302"`/`"1305"`/`"1308"`/`"1310"` map to `RATE_LIMITED` (`retriable = true`), and `"1210"`/`"1213"`/`"1214"` map to `INVALID_ARGUMENT` (`retriable = false`)
+- **WHEN** Zhipu returns JSON `{"error": {"code": "1113", ...}}` (even with HTTP 429) vs `"1302"`/`"1305"` vs `"1210"`/`"1213"`/`"1214"`
+- **THEN** `"1113"` maps to `UPSTREAM_ERROR` (`retriable = false`), `"1302"`/`"1305"` map to `RATE_LIMITED` (`retriable = true`), and `"1210"`/`"1213"`/`"1214"` map to `INVALID_ARGUMENT` (`retriable = false`)
 
 ### Requirement: Consistent HTTP status, transport error, and security semantics across all providers
-All built-in and extension providers SHALL classify HTTP and transport failures uniformly via `WebSearchException`:
-- HTTP `429` -> `RATE_LIMITED` (`retriable = true`, unless overridden by a non-retriable provider business code such as Zhipu `1113`)
-- HTTP `408` / `504` -> `TIMEOUT` (`retriable = true`)
-- HTTP `400` / `422` -> `INVALID_ARGUMENT` (`retriable = false`)
-- Other `4xx` (`401`, `402`, `403`, `404`, ...) -> `UPSTREAM_ERROR` (`retriable = false`)
-- `5xx` (except `504`) -> `UPSTREAM_ERROR` (`retriable = true`)
-- `HttpTimeoutException` -> `TIMEOUT` (`retriable = true`); `JsonProcessingException` -> `UPSTREAM_ERROR` (`retriable = false`); other `IOException` -> `UPSTREAM_ERROR` (`retriable = true`); `InterruptedException` -> restore interrupt flag and `INTERNAL_ERROR` (`retriable = false`)
-
-All error messages SHALL carry `hostScope`, SHALL truncate upstream error bodies (e.g. <= 400 chars), SHALL strip API key whitespace before constructing `Authorization` headers, and SHALL NEVER include API keys or `Authorization` headers in error messages or logs.
+Providers SHALL classify HTTP 429 as retryable RATE_LIMITED, 408/504 as retryable TIMEOUT, 400/422 as INVALID_ARGUMENT, other 4xx as non-retryable UPSTREAM_ERROR and remaining 5xx as retryable UPSTREAM_ERROR. Known business codes take precedence. Tavily previously classified 400/422 as UPSTREAM_ERROR.
 
 #### Scenario: Upstream HTTP 429 and timeout map consistently
-- **WHEN** a provider receives HTTP 429 or hits `HttpTimeoutException`
+- **WHEN** a provider receives HTTP 429 without a specific business code or hits `HttpTimeoutException`
 - **THEN** `web_search` returns `ToolResultState.ERROR` with `RATE_LIMITED` or `TIMEOUT`, matching `hostScope`, and `retriable = true`
+
+#### Scenario: Transport failures
+- **WHEN** a request times out, parsing fails, transport I/O fails, or execution is interrupted
+- **THEN** return retryable TIMEOUT, non-retryable UPSTREAM_ERROR, retryable UPSTREAM_ERROR or non-retryable INTERNAL_ERROR respectively, restoring the interrupt flag on interruption and including the host for request failures
+
+### Requirement: Search boundary safety
+Providers SHALL strip surrounding key whitespace, protect credentials and cap single-line upstream error excerpts at 400 characters. The shared HTTP client SHALL remain owned by Harness.
+
+#### Scenario: Invalid credential
+- **WHEN** a key has an embedded line break or illegal header character
+- **THEN** report CONFIGURATION_ERROR without sending a request or exposing credentials or Authorization in errors, causes or logs
+
+#### Scenario: Broken service declarations
+- **WHEN** an invalid declaration appears before, among or after valid factories
+- **THEN** discover every valid factory without looping
+
+#### Scenario: Regional routing and quota
+- **WHEN** Z.AI is selected
+- **THEN** use api.z.ai with search-prime unless overridden and mark 1308/1310 as non-retryable RATE_LIMITED
+
+#### Scenario: Volcengine numeric business codes
+- **WHEN** CodeN or Code contains 10400/10402 or 10500/10501
+- **THEN** classify as INVALID_ARGUMENT or retryable UPSTREAM_ERROR respectively
+
+#### Scenario: Invalid result envelope
+- **WHEN** a successful HTTP response has missing or invalid results, an unrecognized Bocha error code or only unusable entries
+- **THEN** report UPSTREAM_ERROR, preserve legitimate empty arrays and skip malformed rows before counting valid results

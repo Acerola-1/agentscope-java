@@ -13,8 +13,8 @@ See `proposal.md` for motivation and scope. Currently:
 **Goals:**
 - Separate the pluggable search contract (`agentscope-harness`) from domestic vendor integrations (`agentscope-extensions-websearch`), matching AgentScope's existing extension architecture (`agentscope-extensions-model`, `agentscope-extensions-channel`, `agentscope-extensions-sandbox`).
 - Provide a minimal, thread-safe `@FunctionalInterface` `WebSearchProvider` and lightweight `ServiceLoader` `WebSearchProviderFactory` SPI (mirroring `ModelProvider` / `ModelRegistry`) so `agentscope` all-in-one users and `agentscope-extensions-websearch` users get zero-code env auto-selection while `agentscope-harness`-only users retain backward-compatible Tavily support.
-- Ship 4 domestic providers (Bocha, Volcengine, DeepSeek, Zhipu) in a single zero-extra-dependency extension module (`agentscope-extensions-websearch`) using JDK `HttpClient` (reusing `WebTools.defaultHttpClient()`) and Jackson.
-- Keep `WebSearchTool` 100% source- and behavior-compatible for existing callers and tests.
+- Ship 4 domestic providers (Bocha, Volcengine, DeepSeek, Zhipu) in a single zero-extra-dependency extension module (`agentscope-extensions-websearch`) using JDK `HttpClient` (reusing `WebTools.sendSearchRequest(...)`) and Jackson.
+- Keep `WebSearchTool` source-compatible for existing callers and tests.
 
 **Non-Goals:**
 - Splitting 4 tiny zero-dependency JDK-`HttpClient` providers into 4 separate Maven modules (follow `agentscope-extensions-model-openai`, which groups zero-extra-SDK OpenAI-compatible vendors in one module; future providers requiring heavy vendor SDKs can get their own extension modules).
@@ -35,7 +35,7 @@ See `proposal.md` for motivation and scope. Currently:
     - `int priority()` (lower value = higher priority; ties broken by `id()`)
     - `Optional<WebSearchProvider> resolve(HttpClient client, Function<String, String> envLookup)`
   - `TavilyWebSearchProvider`: retained in `agentscope-harness` (`priority = 100`, `TAVILY_API_KEY`) so `agentscope-harness`-only deployments never lose existing Tavily behavior.
-  - Public `WebSearchProviderResolver` (internal entry point, required because `WebTools` is in the parent package): discovers `WebSearchProviderFactory` via `ServiceLoader.load(WebSearchProviderFactory.class)` (skipping broken provider declarations via `ServiceLoader.Provider` stream + `ServiceConfigurationError` catch, mirroring `ModelRegistry`), merges with built-in Tavily factory (deduplicated by `id()`), sorts by `(priority, id)`, and lazily resolves at `webSearch(...)` execution time.
+  - Package-private `WebSearchProviderResolver` in the WebTools package: discovers `WebSearchProviderFactory` via `ServiceLoader.load(WebSearchProviderFactory.class)` (skipping broken provider declarations via the direct ServiceLoader iterator + `ServiceConfigurationError` catch, mirroring `ModelRegistry`), merges with built-in Tavily factory (deduplicated by `id()`), sorts by `(priority, id)`, and lazily resolves at `webSearch(...)` execution time.
 - **`agentscope-extensions/agentscope-extensions-websearch`** (`io.agentscope.extensions.websearch`):
   - Depends on `agentscope-harness` (`<scope>provided</scope><optional>true</optional>`), `jackson-databind` (`provided`), `slf4j-api` (`provided`) — zero new external dependencies.
   - Contains `BochaWebSearchProvider`, `VolcengineWebSearchProvider`, `DeepSeekWebSearchProvider`, `ZhipuWebSearchProvider`, their `WebSearchProviderFactory` implementations registered in `META-INF/services/io.agentscope.harness.agent.tool.search.WebSearchProviderFactory`, and one package-private `WebSearchHttpSupport`.
@@ -45,10 +45,10 @@ See `proposal.md` for motivation and scope. Currently:
 - **`WebTools.WebSearchTool`**:
   - Keep existing `public WebSearchTool()` and `public WebSearchTool(HttpClient client)` untouched. Do **NOT** add a second single-argument constructor `WebSearchTool(WebSearchProvider)` because `new WebTools.WebSearchTool(null)` (including `WebToolsTest.java:246`) would fail to compile due to overload ambiguity.
   - Add `public static WebSearchTool withProvider(WebSearchProvider provider)` (rejecting `null` with `Objects.requireNonNull`), plus package-private constructors accepting `(HttpClient, Function<String, String> envLookup, List<WebSearchProviderFactory> factories)` for deterministic offline testing.
-  - Expose `public static HttpClient defaultHttpClient()` on `WebTools` (delegated by package-private `sharedDefaultHttpClient()`) so extension providers share Harness's leak-free default `HttpClient`.
+  - Expose `WebTools.sendSearchRequest(...)` so extensions can use the shared client without a public getter.
 - **All 5 providers** (`Tavily`, `Bocha`, `Volcengine`, `DeepSeek`, `Zhipu`):
-  - `public XxxWebSearchProvider()` — uses `WebTools.defaultHttpClient()`, default endpoint, `30s` timeout, lazy `System::getenv`.
-  - `public XxxWebSearchProvider(String apiKey)` — explicit key, `WebTools.defaultHttpClient()`, default endpoint, `30s` timeout.
+  - `public XxxWebSearchProvider()` — uses `WebTools.sendSearchRequest(...)`, default endpoint, `30s` timeout, lazy `System::getenv`.
+  - `public XxxWebSearchProvider(String apiKey)` — explicit key, `WebTools.sendSearchRequest(...)`, default endpoint, `30s` timeout.
   - `public static Builder builder()` — supports `.apiKey(String)`, `.httpClient(HttpClient)`, `.endpoint(String)`, `.requestTimeout(Duration)`, provider-specific options (`searchDepth` on Tavily, `freshness` on Bocha, `searchEngine` on Zhipu), and package-private `.envLookup(Function<String, String>)` for deterministic tests.
   - Avoids single-arg `(HttpClient)` vs `(String)` ambiguity and error-prone positional `(String, String)` overloads, while letting enterprise users override proxy `HttpClient` or internal gateway `endpoint` cleanly.
   - Validates `endpoint` (`http://` or `https://` URI) and positive `requestTimeout` at build time.
@@ -66,12 +66,12 @@ See `proposal.md` for motivation and scope. Currently:
 
 ### 4. Provider-specific API contracts and traps
 - **Tavily (`agentscope-harness`)**: `POST https://api.tavily.com/search`, `{"query", "max_results", "search_depth": "basic"}`, clamps `max_results` to **`1..20`** (Tavily API limit), maps `results[].{title, url, content -> snippet}`.
-- **Bocha (`agentscope-extensions-websearch`)**: `POST https://api.bochaai.com/v1/web-search`, `{"query", "summary": true, "count", "freshness": "noLimit"}`, clamps `count` to `1..50`. Inspects top-level JSON `code` even on HTTP 200: if present and `!= 200`, maps `429` -> `RATE_LIMITED`, `400`/`422` -> `INVALID_ARGUMENT`, `>= 500` -> retriable `UPSTREAM_ERROR`, else non-retriable `UPSTREAM_ERROR`. Maps `data.webPages.value[].{name -> title, url, non-blank summary else snippet -> snippet}`.
-- **Volcengine (`agentscope-extensions-websearch`)**: `POST https://open.feedcoopapi.com/search_api/web_search` (SearchInfinity / Doubao standalone search endpoint), `{"Query", "SearchType": "web", "Count", "NeedSummary": true}`, clamps `Count` to `1..50`. **CRITICAL**: inspects `ResponseMetadata.Error` even on HTTP 200 across `CodeN` (numeric), `Code` (string or numeric), and `Message`. Treats missing/`null`/all-empty `Error` (`{"Code": "", "Message": ""}`) as success. Maps `CodeN == 700429` or `"700429"` or rate-limit/throttling code/message -> `RATE_LIMITED` (`retriable = true`), `InvalidParameter`/`MissingParameter` -> `INVALID_ARGUMENT` (`retriable = false`), other errors (e.g. `10403`, `10406`, `10412`, `InvalidAuthorization`) -> `UPSTREAM_ERROR` (`retriable = false`). Maps `Result.WebResults[].{Title, Url, non-blank Summary else Snippet}`.
+- **Bocha (`agentscope-extensions-websearch`)**: `POST https://api.bocha.cn/v1/web-search`, `{"query", "summary": true, "count", "freshness": "noLimit"}`, clamps `count` to `1..50`. Inspects top-level JSON `code` even on HTTP 200: if present and `!= 200`, maps `429` -> `RATE_LIMITED`, `400`/`422` -> `INVALID_ARGUMENT`, `>= 500` -> retriable `UPSTREAM_ERROR`, else non-retriable `UPSTREAM_ERROR`. Maps `data.webPages.value[].{name -> title, url, non-blank summary else snippet -> snippet}`.
+- **Volcengine (`agentscope-extensions-websearch`)**: `POST https://open.feedcoopapi.com/search_api/web_search` (SearchInfinity / Doubao standalone search endpoint), `{"Query", "SearchType": "web", "Count"}`, clamps `Count` to `1..50`. **CRITICAL**: inspects `ResponseMetadata.Error` even on HTTP 200 across `CodeN` (numeric), `Code` (string or numeric), and `Message`. Treats missing/`null`/all-empty `Error` (`{"Code": "", "Message": ""}`) as success. Maps `CodeN == 700429` or `"700429"` or rate-limit/throttling code/message -> `RATE_LIMITED` (`retriable = true`), `InvalidParameter`/`MissingParameter` -> `INVALID_ARGUMENT` (`retriable = false`), 10400/10402 are invalid arguments, 10500/10501 are retryable service errors, other errors (e.g. `10403`, `10406`, `10412`, `InvalidAuthorization`) -> `UPSTREAM_ERROR` (`retriable = false`). Maps `Result.WebResults[].{Title, Url, non-blank Summary else Snippet}`.
 - **DeepSeek (`agentscope-extensions-websearch`)**: `POST https://api.deepseek.com/v1/tools/search`, `{"query", "count", "need_content": false}`, clamps `count` to `1..50`, maps `results[].{title, url, non-blank summary else snippet -> snippet}`. HTTP 400/422 (e.g. >128-char query) maps to `INVALID_ARGUMENT` (`retriable = false`) with truncated upstream message.
-- **Zhipu (`agentscope-extensions-websearch`)**: Direct REST via JDK `HttpClient` (no `zai-sdk`), `{"search_query", "search_engine": "search_std", "count"}`, clamps `count` to `1..50`, maps `search_result[].{title, link -> url, content -> snippet}`.
+- **Zhipu (`agentscope-extensions-websearch`)**: Direct REST via JDK `HttpClient` (no `zai-sdk`), `{"search_query", "search_engine": region default or explicit override, "count"}`, clamps `count` to `1..50`, maps `search_result[].{title, link -> url, content -> snippet}`.
   - **Regional routing**: `ZHIPU_SEARCH_API_KEY` resolves to `BIGMODEL_ENDPOINT` (`https://open.bigmodel.cn/api/paas/v4/web_search`); when `ZHIPU_SEARCH_API_KEY` is unset and `ZAI_SEARCH_API_KEY` is set, resolves to `ZAI_ENDPOINT` (`https://api.z.ai/api/paas/v4/web_search`) because domestic BigModel and international Z.AI credentials are isolated.
-  - **Error body inspection**: parses `error.code` as text **before** generic HTTP status fallback so `"1113"` (insufficient balance, sometimes returned with HTTP 429) maps to non-retriable `UPSTREAM_ERROR`, `"1302"`/`"1305"`/`"1308"`/`"1310"` -> `RATE_LIMITED` (`retriable = true`), `"1210"`/`"1213"`/`"1214"` -> `INVALID_ARGUMENT` (`retriable = false`), `"1200"`/`"1234"` -> `UPSTREAM_ERROR` (`retriable = true`), and `"1000"`/`"1001"`/`"1003"`/`"1220"`/`"1301"` -> `UPSTREAM_ERROR` (`retriable = false`).
+  - **Error body inspection**: parses `error.code` as text **before** generic HTTP status fallback so `"1113"` (insufficient balance, sometimes returned with HTTP 429) maps to non-retriable `UPSTREAM_ERROR`, `"1302"`/`"1305"` -> `RATE_LIMITED` (`retriable = true`), `"1210"`/`"1213"`/`"1214"` -> `INVALID_ARGUMENT` (`retriable = false`), `"1200"`/`"1234"` -> `UPSTREAM_ERROR` (`retriable = true`), and `"1000"`/`"1001"`/`"1003"`/`"1220"`/`"1301"` -> `UPSTREAM_ERROR` (`retriable = false`).
 
 ### 5. Dedicated env-key auto-selection, `HarnessAgent.Builder`, and defensive `WebSearchTool`
 - Priority table when `webSearchProvider` is unset:
@@ -97,6 +97,15 @@ See `proposal.md` for motivation and scope. Currently:
 ## Migration Plan
 
 Additive and backward-compatible:
-- Existing `agentscope-harness` callers using `TAVILY_API_KEY`, `new WebTools.WebSearchTool()`, `new WebTools.WebSearchTool(client)`, or `HarnessAgent.builder()` behave identically with zero code or dependency changes.
+- Existing `agentscope-harness` callers using `TAVILY_API_KEY`, `new WebTools.WebSearchTool()`, `new WebTools.WebSearchTool(client)`, or `HarnessAgent.builder()` retain constructors and successful output. Tavily HTTP 400 and 422 now report INVALID_ARGUMENT instead of UPSTREAM_ERROR.
 - Users of `io.agentscope:agentscope` automatically gain domestic provider discovery; modular users add `io.agentscope:agentscope-extensions-websearch`.
 - Rollback is removing `agentscope-extensions-websearch` (and its 3 POM entries) and reverting `agentscope-harness` and doc edits.
+
+
+## Review corrections
+
+- Default to search-prime for api.z.ai, search_std for BigModel. Preserve explicit engines. Classify 1308/1310 as RATE_LIMITED without immediate retry.
+- Use documented Volcengine Custom fields Query, SearchType and Count. Summary is an output field. See https://docs.volcengine.com/docs/networked-search/error-description?lang=zh and https://docs.z.ai/openapi.json.
+- Reject invalid Bearer credentials before request construction. Unexpected exceptions must not echo raw messages. A provider exception must only carry model-safe text.
+- Empty arrays are valid. Reject missing or malformed result arrays and unknown Bocha error codes. Skip invalid rows before applying the tool limit. If all rows are invalid in a nonempty array, return an upstream error.
+- Keep discovery internal, isolate broken declarations, and dispatch default requests without exposing a public client getter. SPI clients are borrowed.
