@@ -1,0 +1,3 @@
+io.agentscope.harness.agent.tool.WebToolsTest$ServiceLoadedFactory
+io.agentscope.harness.agent.HarnessAgentTest$ClientCapturingFactory
+io.agentscope.harness.agent.tool.WebToolsTest$MissingFactory
