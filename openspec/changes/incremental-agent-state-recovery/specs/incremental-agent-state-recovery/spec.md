@@ -30,3 +30,15 @@ The implementation SHALL retain exact message and execution identity checks and 
 #### Scenario: Other consumers
 - **WHEN** the application exports history, supplies an observer or uses a custom or Durable journal
 - **THEN** existing scan ranges, ordering and recovery positions remain unchanged
+
+#### Scenario: Application codec suppresses empty collections
+- **WHEN** an invocation has no turn ID or the completed prefix contains no accepted messages
+- **THEN** empty sets survive refresh and reopen, and recovery matches full replay even if the application omits empty JSON fields
+
+#### Scenario: Incomplete recovery identities
+- **WHEN** the envelope checksum is valid but required identity sets, the prior-action flag or the boundary binding are absent or invalid
+- **THEN** discard the point before importing identities and recover the complete prefix, preserving any journal validation failures
+
+#### Scenario: Reused terminal identities
+- **WHEN** two logs at the same relative path share the final batch ID and end event ID but differ in parent or boundary events
+- **THEN** a transplanted index cannot hide unresolved dispatches or alter message deduplication or run reuse checks

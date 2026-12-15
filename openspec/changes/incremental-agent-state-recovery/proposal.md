@@ -5,6 +5,7 @@ On beta2 and main an ordinary AtomicThreadJournal starts each invocation at sequ
 
 ## What Changes
 - Reuse a verified recovery point after a clean completed run. Keep historical identities for deduplication. Replay only the newer committed suffix when safe.
+- Preserve empty identity sets independently of application JSON settings. Reject incomplete hints and verify both the boundary parent and the digest of all events in its batch before reusing identities.
 - Preserve full replay on unsupported or ambiguous histories. A discarded or stale optimization must never affect committed state.
 - Accelerate native state inspection without updating storage on read. Keep explicit observer scans, transcript export, Durable and custom stores unchanged.
 - Compare actual IO on local and SQLite-backed test fixtures, including restart and write overhead.
