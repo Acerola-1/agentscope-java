@@ -49,9 +49,9 @@ Provides an incremental, `asOfSeq`-consistent thread history projection (`Thread
 - **THEN** every returned `HistorySlice`, `MessageView`, and `Transcript` holds an `asOfSeq`, `totalMessages`, and message payload set belonging to one self-consistent committed prefix without throwing `ConcurrentModificationException`
 
 ### Requirement: Tail-bounded AtomicThreadJournal scans avoid full-journal bulk loading and double parsing
-`AtomicThreadJournal.scan(after, through)` SHALL return immediately on empty ranges without storage I/O and SHALL walk only the reachable tail commits with single-pass JSON parsing when scanning small incremental tails (`after > 0` and `head.seq() - after <= 256`), while preserving all validation, external blob hydration, and checksum guarantees.
+`AtomicThreadJournal.scan(after, through)` SHALL return immediately on empty ranges after head validation without segment I/O and SHALL walk only the reachable tail commits with single-pass JSON parsing when scanning small incremental tails (`after > 0` and `head.seq() - after <= 256`), while preserving all validation, external blob hydration, and checksum guarantees.
 
-#### Scenario: Empty scan range performs zero storage reads or path listings
+#### Scenario: Empty scan range performs zero segment reads or path listings
 - **WHEN** `AtomicThreadJournal.scan(seq, seq)` (or `scanMetadata(seq, seq)`) is called for a valid `seq <= head.seq()`
 - **THEN** the journal performs zero `listPaths`, `readAll`, or segment `read` calls and returns an empty `Iterable`
 
@@ -77,3 +77,12 @@ Provides an incremental, `asOfSeq`-consistent thread history projection (`Thread
 #### Scenario: Cache locking never blocks unrelated threads on slow journal I/O
 - **WHEN** one thread experiences slow `ThreadJournal` reads during `thread_history` or `thread_search` while concurrent callers query other cached or uncached threads
 - **THEN** `ThreadHistoryTool` releases the cache map lock prior to journal I/O and synchronizes only per-`Projection` instance, allowing unrelated threads to progress concurrently without corrupting LRU accounting
+
+### Requirement: Isolation and ancestry
+Queries SHALL isolate cached messages and reject a divergent native tail.
+#### Scenario: Nested data changes after a query
+- **WHEN** a caller mutates returned metadata, tool input or result metadata
+- **THEN** subsequent hits and pages match a fresh replay at the same head
+#### Scenario: Higher head on a different chain
+- **WHEN** a native tail does not descend from the cached commit
+- **THEN** rebuild the view before returning any messages

@@ -27,7 +27,7 @@ As AgentScope Java adopts long-running Durable executions spanning days and tens
     - Supports `O(1)` `findMessage(String)` and `beforeMessageId` anchor lookup, and `O(k)` `slice(int limit, String beforeMessageId)` copying only the requested `[windowStart, endIndex)` slice while keeping exact `totalMessages`.
   - Hoist `MESSAGE_EVENT_TYPES` into a `private static final Set<String>` and share the exact same event-folding logic with `ThreadHistory.transcript(ThreadJournal)`.
 - **Tail-bounded scan without format changes (`agentscope-core`)**:
-  - Update `AtomicThreadJournal.scan(after, through)` with a zero-storage-call fast path when `after == through`.
+  - Update `AtomicThreadJournal.scan(after, through)` with a zero-segment-read fast path when `after == through`.
   - When `after > 0 && (head.seq() - after) <= 256`, walk `head.commitId() -> parent` directly without calling `loadCommitSegments()`, retaining parsed `Commit` records in `ArrayDeque<Commit>` so each tail commit is read and JSON-parsed once rather than twice, and extract a shared `hydrateAndVerify(Commit)` helper to preserve external payload blob hydration and SHA-256 checksum validation identically.
 - **Bounded LRU projection cache (`agentscope-harness`)**:
   - Add a bounded, thread-safe LRU projection cache in `ThreadHistoryTool` (default `MAX_CACHED_THREADS = 64`, `MAX_CACHED_MESSAGES = 50_000`, plus a package-private constructor override for deterministic unit tests) keyed by `ThreadKey`.
@@ -59,3 +59,6 @@ As AgentScope Java adopts long-running Durable executions spanning days and tens
 - **Modules modified**: `agentscope-core` (`ThreadHistory`, `AtomicThreadJournal`, plus tests) and `agentscope-harness` (`ThreadHistoryTool`, plus tests).
 - **APIs & Compatibility**: Backward-compatible; existing `ThreadHistory.transcript(ThreadJournal)`, `ThreadHistory.Transcript`, `ThreadJournal`, `ThreadJournalStore`, and `ThreadHistoryTool` MCP/tool schemas, JSON shapes, truncation/budget behavior, and concurrency isolation remain unchanged. Java 17 compatible with no preview features or switch pattern matching.
 - **Dependencies**: None added.
+
+## Review update
+Detach public query results, preserve bounded search reads and check native commit ancestry on append. Document projection ownership, stable storage scope and reset handling. The head read for range validation remains required.
