@@ -395,6 +395,30 @@ public class CompactionMiddleware implements HarnessRuntimeMiddleware {
             List<Msg> canonical,
             ToLongFunction<List<Msg>> tokenCounter,
             ToLongFunction<Msg> toolResultTokenCounter) {
+        return prepareCandidate(
+                agent,
+                ctx,
+                input,
+                conversationBudget,
+                canonical,
+                tokenCounter,
+                tokenCounter,
+                toolResultTokenCounter);
+    }
+
+    /**
+     * Evaluates compaction for the supplied model call using separate counters for
+     * full-conversation triggers/metrics and local slice comparisons.
+     */
+    public Mono<Candidate> prepareCandidate(
+            Agent agent,
+            RuntimeContext ctx,
+            ModelCallInput input,
+            int conversationBudget,
+            List<Msg> canonical,
+            ToLongFunction<List<Msg>> fullConversationTokenCounter,
+            ToLongFunction<List<Msg>> localTokenCounter,
+            ToLongFunction<Msg> toolResultTokenCounter) {
         return Mono.defer(
                 () -> {
                     RuntimeContext rc = ctx == null ? RuntimeContext.empty() : ctx;
@@ -447,7 +471,8 @@ public class CompactionMiddleware implements HarnessRuntimeMiddleware {
                                             ? new MemoryFlushManager(
                                                     workspaceManager, compactModel, flushPrompt)
                                             : null,
-                                    tokenCounter,
+                                    fullConversationTokenCounter,
+                                    localTokenCounter,
                                     toolResultTokenCounter);
                     // Copies may retain message IDs. Only an unchanged view can become durable;
                     // matching IDs alone must not persist hook-edited content or metadata.

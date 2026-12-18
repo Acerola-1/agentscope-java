@@ -246,7 +246,15 @@ builder.toolResultEviction(ToolResultEvictionConfig.builder()
 
 处理大结果后，Harness 会检查整体预算。空间不足时，先省略可选的记忆和知识材料，再省略其他可选材料；保留 System 与标为 `required` 的块，并为任务状态和工具 Schema 等内容计入开销。剩下的空间才是对话历史可以使用的预算。
 
-`ContextPolicy` 中配置的估算器也用于压缩触发、按 token 保留近期消息和轻量裁剪。每份候选按消息逐条估算，只带入模型和调用选项，因此工具 schema 等固定材料只计一次，不再随每份候选重复计费；固定成本只从可用输入空间中扣除一次。因此，图片会按最终检查使用的同一规则参与压缩判断，自定义估算器也会贯穿这些步骤。这些数值仍是估算，不是供应商返回的实际用量。
+`ContextPolicy` 中配置的估算器也用于压缩触发、按 token 保留近期消息和轻量裁剪。每份候选按消息逐条估算，只带入模型和调用选项，因此工具 schema 等固定材料只计一次，不再随每份候选重复计费；固定成本只从可用输入空间中扣除一次。因此，图片会按最终检查使用的同一规则参与压缩判断，自定义估算器也会贯穿这些步骤。
+
+使用默认的 `ContextTokenEstimator.approximate()` 时，Harness 会从内存级、按 `(agentId, userId, sessionId, threadId)` 隔离且上限为 64 条的 LRU 缓存中复用最近一次已核验的单次推理 `ChatUsage` 样本（若未指定会话或非主线程 ID，则仅在单次调用作用域内保存），以校准完整请求的预算与压缩触发估值：
+
+- **完整回放命中（`usage-replay-v1`）**：当当前模型路由、工具/选项与有序输入前缀均匹配上一轮样本，且紧随其后的助手消息与流式可见文本/工具调用输出逐项一致时，直接复用上次的 `inputTokens + outputTokens`，仅对其后新增未覆盖的消息执行本地估算。
+- **仅输入命中（`usage-input-v1`）**：当输入前缀匹配，但助手输出无法逐项对应（例如存在隐藏推理、Thinking 块、输出截断、助手消息改写或缺少原始参数的工具调用）时，仅复用上次 `inputTokens`，对前缀之后的所有消息（含实际回放的助手消息）按本地规则计价。
+- **回退与自定义估算器**：冷启动、缺失或无效统计、路由/工具/选项/Schema 变化、前缀改写或缩短、无法核验的外部 URL 媒体（`URLSource`）、`SUMMARY` 调用及 Durable 重放均回退到完整本地估算（`mixed-text-2.5chars-media-2048-v1`）。若配置了自定义 `ContextTokenEstimator`，Harness 会跳过用量采集与复用，全程保留自定义估算器的 `countingMethod()` 与 `exact()`。
+
+经单次用量校准后的结果仍标记 `exact() == false`（新增后缀仍为本地估算，且不会对缓存读写、工具输入或隐藏推理等子集字段重复相加）；固定成本扣除、按 token 保留近期尾部、单工具结果裁剪以及摘要收益比较仍沿用本地口径，不受全量用量偏差影响。
 
 工具输出的保护额度和裁剪阈值只计算该结果自身的成本，排除无关的任务投影和固定请求开销。减少消息可能需要重新投影任务状态，因此保留的每个候选后缀都会在投影后检查。
 
@@ -401,7 +409,7 @@ builder.contextPolicy(new ContextPolicy(
 | 读取什么 | 如何理解 |
 | --- | --- |
 | `callId()`、`purpose()`、`model()` | 标识这次模型请求准备及其用途、模型。`callId` 不是 `sessionId`、`turnId` 或 `runId` |
-| `estimatedInputTokens()`、`inputLimit()` | 整个请求的估算输入量与最终可用输入上限；不是供应商账单中的实际 token 用量。`countingMethod()` 和 `exact()` 说明计数方式及是否精确 |
+| `estimatedInputTokens()`、`inputLimit()` | 整个请求的估算输入量与最终可用输入上限；不是供应商账单中的实际 token 用量。`countingMethod()` 说明计数来源（`mixed-text-2.5chars-media-2048-v1`、`usage-replay-v1`、`usage-input-v1` 或自定义估算器名称），默认本地估算与用量校准路径的 `exact()` 均为 `false` |
 | `items()` | 本轮保留的消息、工具 Schema 和材料元数据。材料可通过 `sourceId`、`revision`、`contentHash` 核对来源与版本，通过 `placement` 查看放置位置；消息和工具条目的版本、位置可能为空 |
 | `transforms()` | 准备期间做过的处理，例如 `tool_result_offload`（大结果卸载）、`history_compaction`（历史压缩处理），以及材料省略或来源失败记录 |
 | `validation()` | `passed` 为准备通过；`budget_exceeded` 为超出预算；`invalid_tool_pairs` 为工具调用与结果配对异常；`state_conflict` / `history_conflict` 为准备期间状态或历史发生冲突；`build_failed` 为其他构建失败 |

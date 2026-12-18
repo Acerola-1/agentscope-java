@@ -3249,14 +3249,16 @@ public class HarnessAgent implements Agent, AutoCloseable {
                 inner.middleware(new io.agentscope.harness.agent.middleware.RepeatedFailureGuard());
             }
             inner.enableTaskRequirements(contextSources.taskContext().requirementProposals());
-            inner.modelRequestPreparer(
+            HarnessContextBuilder contextBuilder =
                     new HarnessContextBuilder(
                             contextPolicy,
                             compactionHook,
                             contextEviction,
                             contextSources,
                             contextSelectionPolicy,
-                            learnedWindows));
+                            learnedWindows);
+            inner.modelRequestPreparer(contextBuilder);
+            inner.middleware(contextBuilder.usageObserver());
             InboxMiddleware inboxMw = null;
             if (messageBus != null) {
                 inboxMw = new InboxMiddleware(messageBus, 100, asyncToolRegistry, null);

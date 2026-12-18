@@ -96,7 +96,8 @@ public class ConversationCompactor {
 
     private final Model model;
     private final MemoryFlushManager flushManager;
-    private final ToLongFunction<List<Msg>> tokenCounter;
+    private final ToLongFunction<List<Msg>> fullConversationTokenCounter;
+    private final ToLongFunction<List<Msg>> localTokenCounter;
     private final ToLongFunction<Msg> toolResultTokenCounter;
 
     public ConversationCompactor(Model model, MemoryFlushManager flushManager) {
@@ -121,9 +122,23 @@ public class ConversationCompactor {
             MemoryFlushManager flushManager,
             ToLongFunction<List<Msg>> tokenCounter,
             ToLongFunction<Msg> toolResultTokenCounter) {
+        this(model, flushManager, tokenCounter, tokenCounter, toolResultTokenCounter);
+    }
+
+    /**
+     * Uses separate counters for full-conversation compaction triggers/metrics and local
+     * slice comparisons (tail retention cutoff and summary-vs-current benefit check).
+     */
+    public ConversationCompactor(
+            Model model,
+            MemoryFlushManager flushManager,
+            ToLongFunction<List<Msg>> fullConversationTokenCounter,
+            ToLongFunction<List<Msg>> localTokenCounter,
+            ToLongFunction<Msg> toolResultTokenCounter) {
         this.model = model;
         this.flushManager = flushManager;
-        this.tokenCounter = tokenCounter;
+        this.fullConversationTokenCounter = fullConversationTokenCounter;
+        this.localTokenCounter = localTokenCounter;
         this.toolResultTokenCounter = toolResultTokenCounter;
     }
 
@@ -154,7 +169,7 @@ public class ConversationCompactor {
             String sessionId) {
         var recorder = InvocationRecorder.from(rc);
         int beforeMsgCount = conversationMessages == null ? 0 : conversationMessages.size();
-        long beforeTokenCount = tokenCounter.applyAsLong(conversationMessages);
+        long beforeTokenCount = fullConversationTokenCounter.applyAsLong(conversationMessages);
         boolean triggered =
                 conversationMessages != null
                         && !conversationMessages.isEmpty()
@@ -222,7 +237,7 @@ public class ConversationCompactor {
         Map<String, Object> payload =
                 compactionEndPayload(compactionId, "completed", beforeMsgCount, beforeTokenCount);
         payload.put("afterMsgCount", afterMessages.size());
-        payload.put("afterTokenCount", tokenCounter.applyAsLong(afterMessages));
+        payload.put("afterTokenCount", fullConversationTokenCounter.applyAsLong(afterMessages));
         return payload;
     }
 
@@ -250,7 +265,7 @@ public class ConversationCompactor {
         if (config.getStrategy() != null
                 && shouldCompact(
                         conversationMessages,
-                        tokenCounter.applyAsLong(conversationMessages),
+                        fullConversationTokenCounter.applyAsLong(conversationMessages),
                         config)) {
             return Mono.defer(
                             () ->
@@ -293,7 +308,7 @@ public class ConversationCompactor {
                         truncateArgs(conversationMessages, config.getTruncateArgsConfig()),
                         config.getPruneConfig());
 
-        long totalTokens = tokenCounter.applyAsLong(messages);
+        long totalTokens = fullConversationTokenCounter.applyAsLong(messages);
         if (!shouldCompact(messages, totalTokens, config)) {
             return Mono.just(lightweightResult(messages, conversationMessages));
         }
@@ -392,8 +407,8 @@ public class ConversationCompactor {
                             List<Msg> compacted = new ArrayList<>();
                             compacted.add(summaryMsg);
                             compacted.addAll(tail);
-                            long candidateTokens = tokenCounter.applyAsLong(compacted);
-                            long currentTokens = tokenCounter.applyAsLong(messages);
+                            long candidateTokens = localTokenCounter.applyAsLong(compacted);
+                            long currentTokens = localTokenCounter.applyAsLong(messages);
                             if (candidateTokens >= currentTokens) {
                                 log.warn(
                                         "Rejected summary candidate: {} tokens is not smaller than"
@@ -472,12 +487,17 @@ public class ConversationCompactor {
 
     /** Returns the earliest index such that {@code messages[index:]} fits within the token budget. */
     private int findTokenBasedCutoff(List<Msg> messages, long totalTokens, int keepTokens) {
-        if (totalTokens <= keepTokens) {
+        long localTotal =
+                fullConversationTokenCounter == localTokenCounter
+                        ? totalTokens
+                        : localTokenCounter.applyAsLong(messages);
+        if (localTotal <= keepTokens) {
             return 0;
         }
         // Dropping a task receipt can expand its state projection; suffix costs need not decrease.
         for (int index = 1; index < messages.size(); index++) {
-            if (tokenCounter.applyAsLong(messages.subList(index, messages.size())) <= keepTokens) {
+            if (localTokenCounter.applyAsLong(messages.subList(index, messages.size()))
+                    <= keepTokens) {
                 return index;
             }
         }
@@ -1073,7 +1093,7 @@ public class ConversationCompactor {
             return messages;
         }
 
-        long totalTokens = tokenCounter.applyAsLong(messages);
+        long totalTokens = fullConversationTokenCounter.applyAsLong(messages);
         if (!shouldTruncateArgs(messages, totalTokens, truncateConfig)) {
             return messages;
         }

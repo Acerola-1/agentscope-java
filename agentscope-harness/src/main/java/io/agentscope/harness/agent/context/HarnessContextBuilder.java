@@ -29,10 +29,17 @@ import io.agentscope.core.middleware.ModelCallInput;
 import io.agentscope.core.middleware.ModelRequestPreparer;
 import io.agentscope.core.middleware.ReasoningInput;
 import io.agentscope.core.middleware.TaskContextProjection;
+import io.agentscope.core.model.GenerateOptions;
+import io.agentscope.core.model.Model;
+import io.agentscope.core.model.ToolSchema;
 import io.agentscope.core.state.AgentState;
 import io.agentscope.core.state.TaskContextState;
 import io.agentscope.core.util.JsonUtils;
+import io.agentscope.harness.agent.context.ContextUsageFingerprint.Digest256;
+import io.agentscope.harness.agent.context.ContextUsageFingerprint.FramedHasher;
+import io.agentscope.harness.agent.context.ContextUsageFingerprint.ModelRouteIdentity;
 import io.agentscope.harness.agent.middleware.CompactionMiddleware;
+import io.agentscope.harness.agent.middleware.HarnessRuntimeMiddleware;
 import io.agentscope.harness.agent.middleware.ToolResultEvictionMiddleware;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -94,6 +101,7 @@ public final class HarnessContextBuilder implements ModelRequestPreparer {
     private final ContextSources sources;
     private final ContextSelectionPolicy selectionPolicy;
     private final LearnedContextWindows learnedWindows;
+    private final ContextUsageTracker usageTracker;
 
     public HarnessContextBuilder(
             ContextPolicy policy,
@@ -123,12 +131,40 @@ public final class HarnessContextBuilder implements ModelRequestPreparer {
             ContextSources sources,
             ContextSelectionPolicy selectionPolicy,
             LearnedContextWindows learnedWindows) {
+        this(
+                policy,
+                compaction,
+                eviction,
+                sources,
+                selectionPolicy,
+                learnedWindows,
+                new ContextUsageTracker());
+    }
+
+    HarnessContextBuilder(
+            ContextPolicy policy,
+            CompactionMiddleware compaction,
+            ToolResultEvictionMiddleware eviction,
+            ContextSources sources,
+            ContextSelectionPolicy selectionPolicy,
+            LearnedContextWindows learnedWindows,
+            ContextUsageTracker usageTracker) {
         this.policy = Objects.requireNonNull(policy);
         this.compaction = compaction;
         this.eviction = eviction;
         this.sources = Objects.requireNonNull(sources);
         this.selectionPolicy = Objects.requireNonNull(selectionPolicy);
         this.learnedWindows = learnedWindows;
+        this.usageTracker = Objects.requireNonNull(usageTracker);
+    }
+
+    /** Returns the model-call observer middleware that feeds single-call usage samples back. */
+    public HarnessRuntimeMiddleware usageObserver() {
+        return usageTracker.observer(policy.estimator());
+    }
+
+    ContextUsageTracker usageTracker() {
+        return usageTracker;
     }
 
     public ContextSources sources() {
@@ -168,6 +204,8 @@ public final class HarnessContextBuilder implements ModelRequestPreparer {
                                     .doOnSuccess(ignored -> observe((ContextManifest) rc.get(key)))
                                     .doOnError(
                                             error -> {
+                                                usageTracker.markNonReasoningOrInvalidPrepare(
+                                                        rc, null);
                                                 ContextManifest previous =
                                                         (ContextManifest) rc.get(key);
                                                 ContextManifest failed =
@@ -284,6 +322,28 @@ public final class HarnessContextBuilder implements ModelRequestPreparer {
             history = candidate.history();
         }
         long limit = inputLimit(current);
+        boolean defaultEstimator = DefaultApproximateTokenEstimator.isDefault(policy.estimator());
+        ContextUsageTracker.PrepareTicket ticket = null;
+        PrepareSession session = null;
+        if (defaultEstimator) {
+            if (purpose != Purpose.REASONING) {
+                usageTracker.markNonReasoningOrInvalidPrepare(rc, null);
+            } else {
+                ticket = usageTracker.snapshotForPrepare(agent, rc);
+            }
+            session =
+                    new PrepareSession(
+                            DefaultApproximateTokenEstimator.INSTANCE,
+                            usageTracker,
+                            ticket,
+                            agent,
+                            rc,
+                            purpose,
+                            current.tools(),
+                            current.options(),
+                            current.model(),
+                            rc.get(ContextUsageTracker.EstimationProbe.class));
+        }
         if (purpose == Purpose.REASONING) {
             List<String> order = List.copyOf(selectionPolicy.omissionOrder(List.copyOf(selected)));
             Map<String, ContextItem> byId = new LinkedHashMap<>();
@@ -298,25 +358,20 @@ public final class HarnessContextBuilder implements ModelRequestPreparer {
                     throw new IllegalArgumentException("Invalid context omission candidate: " + id);
             }
             for (String id : order) {
-                if (policy.estimator().estimate(project(current, snapshot)).tokens() <= limit)
-                    break;
+                long estimated =
+                        session != null
+                                ? session.estimateFull(
+                                                layout(project(current, snapshot), history)
+                                                        .messages())
+                                        .tokens()
+                                : policy.estimator().estimate(project(current, snapshot)).tokens();
+                if (estimated <= limit) break;
                 selected.remove(byId.get(id));
                 transforms.add("omitted_for_budget:" + id);
                 current = withMaterials(current, selected, history);
             }
         }
         List<Msg> canonical = history;
-        List<Msg> fixed =
-                (purpose == Purpose.REASONING ? project(current, snapshot) : current)
-                        .messages().stream()
-                                .filter(
-                                        msg ->
-                                                msg.getRole() == MsgRole.SYSTEM
-                                                        || msg.isRequestProjection(canonical))
-                                .toList();
-        long fixedTokens = policy.estimator().estimate(copy(current, fixed)).tokens();
-        int conversationBudget =
-                (int) Math.min(Integer.MAX_VALUE, Math.max(1, limit - fixedTokens));
         ModelCallInput before = current;
         List<Msg> prefix =
                 current.messages().stream()
@@ -327,31 +382,81 @@ public final class HarnessContextBuilder implements ModelRequestPreparer {
                         .toList();
         Mono<CompactionMiddleware.Candidate> compiled;
         if (reducible && compaction != null) {
-            MessagePrices prices = new MessagePrices(policy.estimator(), before);
-            long fixedMessageTokens = prices.price(fixed);
-            compiled =
-                    compaction.prepareCandidate(
-                            agent,
-                            rc,
-                            current,
-                            conversationBudget,
-                            history,
-                            messages -> {
-                                List<Msg> assembled = new ArrayList<>(prefix);
-                                assembled.addAll(messages);
-                                ModelCallInput request =
-                                        layout(
-                                                withRequestProjections(
-                                                        copy(before, assembled), snapshot, purpose),
-                                                canonical);
-                                // Measure the candidate's messages, charging fixed inputs once.
-                                return Math.max(
-                                        0, prices.price(request.messages()) - fixedMessageTokens);
-                            },
-                            prices::price);
+            List<Msg> fixed =
+                    (purpose == Purpose.REASONING ? project(current, snapshot) : current)
+                            .messages().stream()
+                                    .filter(
+                                            msg ->
+                                                    msg.getRole() == MsgRole.SYSTEM
+                                                            || msg.isRequestProjection(canonical))
+                                    .toList();
+            if (session != null) {
+                PrepareSession activeSession = session;
+                long fixedMessageTokens = activeSession.priceMessages(fixed);
+                long fixedTokens =
+                        DefaultApproximateTokenEstimator.saturatedAdd(
+                                fixedMessageTokens, activeSession.toolsTokens());
+                int conversationBudget =
+                        (int) Math.min(Integer.MAX_VALUE, Math.max(1, limit - fixedTokens));
+                compiled =
+                        compaction.prepareCandidate(
+                                agent,
+                                rc,
+                                current,
+                                conversationBudget,
+                                history,
+                                messages -> {
+                                    ModelCallInput request =
+                                            assembledLayout(
+                                                    before, prefix, messages, snapshot, purpose,
+                                                    canonical);
+                                    return Math.max(
+                                            0L,
+                                            activeSession.estimateFull(request.messages()).tokens()
+                                                    - fixedTokens);
+                                },
+                                messages -> {
+                                    ModelCallInput request =
+                                            assembledLayout(
+                                                    before, prefix, messages, snapshot, purpose,
+                                                    canonical);
+                                    // Measure the candidate's messages, charging fixed inputs once.
+                                    return Math.max(
+                                            0L,
+                                            activeSession.priceMessages(request.messages())
+                                                    - fixedMessageTokens);
+                                },
+                                activeSession::priceMessage);
+            } else {
+                long fixedTokens = policy.estimator().estimate(copy(current, fixed)).tokens();
+                int conversationBudget =
+                        (int) Math.min(Integer.MAX_VALUE, Math.max(1, limit - fixedTokens));
+                MessagePrices prices = new MessagePrices(policy.estimator(), before);
+                long fixedMessageTokens = prices.price(fixed);
+                compiled =
+                        compaction.prepareCandidate(
+                                agent,
+                                rc,
+                                current,
+                                conversationBudget,
+                                history,
+                                messages -> {
+                                    ModelCallInput request =
+                                            assembledLayout(
+                                                    before, prefix, messages, snapshot, purpose,
+                                                    canonical);
+                                    // Measure the candidate's messages, charging fixed inputs once.
+                                    return Math.max(
+                                            0,
+                                            prices.price(request.messages()) - fixedMessageTokens);
+                                },
+                                prices::price);
+            }
         } else {
             compiled = Mono.just(new CompactionMiddleware.Candidate(current, history));
         }
+        PrepareSession activeSession = session;
+        ContextUsageTracker.PrepareTicket activeTicket = ticket;
         return compiled.map(
                 candidate -> {
                     ModelCallInput result = candidate.input();
@@ -361,7 +466,10 @@ public final class HarnessContextBuilder implements ModelRequestPreparer {
                             layout(
                                     withRequestProjections(result, snapshot, purpose),
                                     candidate.history());
-                    var estimate = policy.estimator().estimate(prepared);
+                    var estimate =
+                            activeSession != null
+                                    ? activeSession.estimateFull(prepared.messages())
+                                    : policy.estimator().estimate(prepared);
                     long finalLimit = inputLimit(prepared);
                     RuntimeException validationError = null;
                     String validation = "passed";
@@ -390,12 +498,16 @@ public final class HarnessContextBuilder implements ModelRequestPreparer {
                                         msg.getId(),
                                         hash(JsonUtils.getJsonCodec().toJson(msg.getContent()))));
                     }
-                    for (var tool : prepared.tools()) {
-                        items.add(
-                                new ContextManifest.Item(
-                                        "tool_schema",
-                                        tool.getName(),
-                                        hash(JsonUtils.getJsonCodec().toJson(tool))));
+                    if (activeSession != null) {
+                        items.addAll(activeSession.toolManifestItems());
+                    } else {
+                        for (var tool : prepared.tools()) {
+                            items.add(
+                                    new ContextManifest.Item(
+                                            "tool_schema",
+                                            tool.getName(),
+                                            hash(JsonUtils.getJsonCodec().toJson(tool))));
+                        }
                     }
                     for (ContextItem item : selected) {
                         if (!item.content().isBlank())
@@ -424,7 +536,16 @@ public final class HarnessContextBuilder implements ModelRequestPreparer {
                                     transforms,
                                     validation);
                     rc.put(ModelRequestPreparer.MANIFEST_ATTRIBUTE_PREFIX + callId, manifest);
-                    if (validationError != null) throw validationError;
+                    if (validationError != null) {
+                        if (activeSession != null) {
+                            usageTracker.markNonReasoningOrInvalidPrepare(rc, activeTicket);
+                        }
+                        throw validationError;
+                    }
+                    if (activeSession != null) {
+                        activeSession.finishAndRegister(
+                                callId, prepared.messages(), estimate.method());
+                    }
                     // Agent calls serialize access to state. Recheck the snapshot after
                     // asynchronous work;
                     // never overwrite a history changed by a hook or another owner while preparing.
@@ -753,6 +874,299 @@ public final class HarnessContextBuilder implements ModelRequestPreparer {
                         : window > 0 ? Math.max(1, window / 50) : 1024;
         long limit = window > 0 ? Math.max(0, window - output - safety) : FALLBACK_INPUT_TOKENS;
         return policy.maxInputTokens() > 0 ? Math.min(limit, policy.maxInputTokens()) : limit;
+    }
+
+    private ModelCallInput assembledLayout(
+            ModelCallInput before,
+            List<Msg> prefix,
+            List<Msg> messages,
+            ProjectionSnapshot snapshot,
+            Purpose purpose,
+            List<Msg> canonical) {
+        List<Msg> assembled = new ArrayList<>(prefix.size() + messages.size());
+        assembled.addAll(prefix);
+        assembled.addAll(messages);
+        return layout(
+                withRequestProjections(copy(before, assembled), snapshot, purpose), canonical);
+    }
+
+    /**
+     * Per-prepare estimation, fingerprint, and tool-schema serialization session for the default
+     * estimator. Thread-safe across boundedElastic/compaction calls within one preparation pass.
+     */
+    private static final class PrepareSession {
+        private static final Object UNVERIFIABLE_SENTINEL = new Object();
+
+        private final DefaultApproximateTokenEstimator estimator;
+        private final ContextUsageTracker tracker;
+        private final ContextUsageTracker.PrepareTicket ticket;
+        private final RuntimeContext rc;
+        private final ModelRequestPreparer.Purpose purpose;
+        private final List<ToolSchema> tools;
+        private final GenerateOptions options;
+        private final Model model;
+        private final ContextUsageTracker.EstimationProbe probe;
+        private final ModelRouteIdentity modelRoute;
+
+        private final FramedHasher hasher = new FramedHasher();
+        private final Map<Msg, Long> messagePrices =
+                Collections.synchronizedMap(new IdentityHashMap<>());
+        private final Map<Msg, Object> messageDigests =
+                Collections.synchronizedMap(new IdentityHashMap<>());
+
+        private boolean toolsInitialized;
+        private List<String> toolJsons;
+        private List<ContextManifest.Item> toolManifestItems;
+        private long toolsTokens;
+        private Digest256 conditionDigest;
+        private boolean conditionComputed;
+
+        private List<Msg> lastEstimatedMessages;
+        private ContextTokenEstimator.Estimate lastEstimate;
+
+        PrepareSession(
+                DefaultApproximateTokenEstimator estimator,
+                ContextUsageTracker tracker,
+                ContextUsageTracker.PrepareTicket ticket,
+                Agent agent,
+                RuntimeContext rc,
+                ModelRequestPreparer.Purpose purpose,
+                List<ToolSchema> tools,
+                GenerateOptions options,
+                Model model,
+                ContextUsageTracker.EstimationProbe probe) {
+            this.estimator = estimator;
+            this.tracker = tracker;
+            this.ticket = ticket;
+            this.rc = rc;
+            this.purpose = purpose;
+            this.tools = tools == null ? List.of() : List.copyOf(tools);
+            this.options = options;
+            this.model = model;
+            this.probe = probe;
+            this.modelRoute =
+                    purpose == ModelRequestPreparer.Purpose.REASONING
+                            ? tracker.resolveModelIdentity(
+                                    ticket == null ? null : ticket.observation(), model)
+                            : null;
+        }
+
+        synchronized long priceMessage(Msg msg) {
+            Long cached = messagePrices.get(msg);
+            if (cached != null) {
+                return cached;
+            }
+            long value = estimator.estimateMessage(msg);
+            messagePrices.put(msg, value);
+            if (probe != null) {
+                probe.onMessagePriced();
+            }
+            return value;
+        }
+
+        synchronized long priceMessages(List<Msg> messages) {
+            return priceMessagesRange(messages, 0, messages.size());
+        }
+
+        private long priceMessagesRange(List<Msg> messages, int fromIndex, int toIndex) {
+            long total = 0L;
+            for (int i = fromIndex; i < toIndex; i++) {
+                total =
+                        DefaultApproximateTokenEstimator.saturatedAdd(
+                                total, priceMessage(messages.get(i)));
+            }
+            return total;
+        }
+
+        synchronized long toolsTokens() {
+            ensureToolsSerialized();
+            return toolsTokens;
+        }
+
+        synchronized List<ContextManifest.Item> toolManifestItems() {
+            ensureToolsSerialized();
+            return toolManifestItems;
+        }
+
+        synchronized ContextTokenEstimator.Estimate estimateFull(List<Msg> orderedMessages) {
+            if (lastEstimatedMessages != null
+                    && sameMessageReferences(lastEstimatedMessages, orderedMessages)) {
+                return lastEstimate;
+            }
+            ContextTokenEstimator.Estimate result = computeFullEstimate(orderedMessages);
+            lastEstimatedMessages = List.copyOf(orderedMessages);
+            lastEstimate = result;
+            return result;
+        }
+
+        synchronized void finishAndRegister(
+                String callId, List<Msg> preparedMessages, String countingMethod) {
+            if (purpose == ModelRequestPreparer.Purpose.REASONING) {
+                Digest256 cond = ensureConditionDigest();
+                Digest256 prefixDigest =
+                        cond == null || modelRoute == null
+                                ? null
+                                : computePrefixDigest(preparedMessages);
+                ContextUsageTracker.PreparedCallRecord record =
+                        new ContextUsageTracker.PreparedCallRecord(
+                                callId,
+                                ticket,
+                                modelRoute,
+                                cond,
+                                prefixDigest,
+                                preparedMessages.size());
+                tracker.markPrepared(rc, purpose, record);
+            }
+            if (probe != null) {
+                probe.onDigestBytesScanned(hasher.totalBytesHashed());
+                probe.onEstimateResult(countingMethod);
+            }
+        }
+
+        private ContextTokenEstimator.Estimate computeFullEstimate(List<Msg> orderedMessages) {
+            ContextUsageTracker.UsageSample sample = ticket != null ? ticket.sample() : null;
+            if (sample != null
+                    && modelRoute != null
+                    && modelRoute.matches(sample.modelRoute())
+                    && orderedMessages.size() >= sample.inputPrefixCount()) {
+                Digest256 cond = ensureConditionDigest();
+                if (cond != null && cond.equals(sample.conditionDigest())) {
+                    int prefixCount = sample.inputPrefixCount();
+                    Digest256 chain = ContextUsageFingerprint.INITIAL_PREFIX_CHAIN;
+                    boolean matched = true;
+                    for (int i = 0; i < prefixCount; i++) {
+                        Digest256 d = digestOf(orderedMessages.get(i));
+                        if (d == null) {
+                            matched = false;
+                            break;
+                        }
+                        chain = ContextUsageFingerprint.extendPrefixChain(chain, d, hasher);
+                    }
+                    if (matched && chain.equals(sample.inputPrefixDigest())) {
+                        if (orderedMessages.size() == prefixCount) {
+                            return new ContextTokenEstimator.Estimate(
+                                    sample.inputTokens(),
+                                    ContextUsageTracker.METHOD_USAGE_INPUT,
+                                    false);
+                        }
+                        if (sample.outputDigest() != null) {
+                            Digest256 replay =
+                                    ContextUsageFingerprint.digestReplayedAssistantMessage(
+                                            orderedMessages.get(prefixCount), hasher);
+                            if (replay != null && replay.equals(sample.outputDigest())) {
+                                long base =
+                                        DefaultApproximateTokenEstimator.saturatedAdd(
+                                                sample.inputTokens(), sample.outputTokens());
+                                long suffix =
+                                        priceMessagesRange(
+                                                orderedMessages,
+                                                prefixCount + 1,
+                                                orderedMessages.size());
+                                return new ContextTokenEstimator.Estimate(
+                                        DefaultApproximateTokenEstimator.saturatedAdd(base, suffix),
+                                        ContextUsageTracker.METHOD_USAGE_REPLAY,
+                                        false);
+                            }
+                        }
+                        long suffix =
+                                priceMessagesRange(
+                                        orderedMessages, prefixCount, orderedMessages.size());
+                        return new ContextTokenEstimator.Estimate(
+                                DefaultApproximateTokenEstimator.saturatedAdd(
+                                        sample.inputTokens(), suffix),
+                                ContextUsageTracker.METHOD_USAGE_INPUT,
+                                false);
+                    }
+                }
+            }
+            long msgTokens = priceMessages(orderedMessages);
+            long tTokens = toolsTokens();
+            return new ContextTokenEstimator.Estimate(
+                    DefaultApproximateTokenEstimator.saturatedAdd(msgTokens, tTokens),
+                    DefaultApproximateTokenEstimator.METHOD,
+                    false);
+        }
+
+        private void ensureToolsSerialized() {
+            if (toolsInitialized) {
+                return;
+            }
+            toolsInitialized = true;
+            if (tools.isEmpty()) {
+                toolJsons = List.of();
+                toolManifestItems = List.of();
+                toolsTokens = 0L;
+                return;
+            }
+            List<String> jsons = new ArrayList<>(tools.size());
+            List<ContextManifest.Item> manifestItems = new ArrayList<>(tools.size());
+            long total = 0L;
+            for (ToolSchema tool : tools) {
+                String json = JsonUtils.getJsonCodec().toJson(tool);
+                if (probe != null) {
+                    probe.onToolSchemaSerialized();
+                }
+                jsons.add(json);
+                manifestItems.add(
+                        new ContextManifest.Item("tool_schema", tool.getName(), hash(json)));
+                total =
+                        DefaultApproximateTokenEstimator.saturatedAdd(
+                                total, DefaultApproximateTokenEstimator.estimateToolJson(json));
+            }
+            toolJsons = List.copyOf(jsons);
+            toolManifestItems = List.copyOf(manifestItems);
+            toolsTokens = total;
+        }
+
+        private Digest256 ensureConditionDigest() {
+            if (conditionComputed) {
+                return conditionDigest;
+            }
+            conditionComputed = true;
+            if (modelRoute == null) {
+                return null;
+            }
+            ensureToolsSerialized();
+            ModelCallInput condInput = new ModelCallInput(List.of(), tools, options, model);
+            conditionDigest =
+                    ContextUsageFingerprint.digestCondition(
+                            modelRoute, condInput, toolJsons, hasher);
+            return conditionDigest;
+        }
+
+        private Digest256 digestOf(Msg msg) {
+            Object cached = messageDigests.get(msg);
+            if (cached != null) {
+                return cached == UNVERIFIABLE_SENTINEL ? null : (Digest256) cached;
+            }
+            Digest256 computed = ContextUsageFingerprint.digestMessage(msg, hasher);
+            messageDigests.put(msg, computed == null ? UNVERIFIABLE_SENTINEL : computed);
+            return computed;
+        }
+
+        private Digest256 computePrefixDigest(List<Msg> messages) {
+            Digest256 chain = ContextUsageFingerprint.INITIAL_PREFIX_CHAIN;
+            for (Msg msg : messages) {
+                Digest256 d = digestOf(msg);
+                if (d == null) {
+                    return null;
+                }
+                chain = ContextUsageFingerprint.extendPrefixChain(chain, d, hasher);
+            }
+            return chain;
+        }
+
+        private static boolean sameMessageReferences(List<Msg> a, List<Msg> b) {
+            if (a.size() != b.size()) {
+                return false;
+            }
+            for (int i = 0; i < a.size(); i++) {
+                if (a.get(i) != b.get(i)) {
+                    return false;
+                }
+            }
+            return true;
+        }
     }
 
     /**
