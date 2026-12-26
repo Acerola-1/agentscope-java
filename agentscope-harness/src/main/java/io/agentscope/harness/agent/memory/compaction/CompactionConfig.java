@@ -188,6 +188,7 @@ public class CompactionConfig {
             </messages>\
             """;
 
+    private final double compactContextBuffer;
     private final int triggerMessages;
     private final int triggerTokens;
     private final double triggerRatio;
@@ -206,6 +207,7 @@ public class CompactionConfig {
     private final ConversationCompactionStrategy strategy;
 
     private CompactionConfig(Builder b) {
+        this.compactContextBuffer = b.compactContextBuffer;
         this.triggerMessages = b.triggerMessages;
         this.triggerTokens = b.triggerTokens;
         this.triggerRatio = b.triggerRatio;
@@ -333,6 +335,7 @@ public class CompactionConfig {
     /** Copies every field into a fresh Builder so the withers cannot drift apart. */
     private Builder copy() {
         Builder b = new Builder();
+        b.compactContextBuffer = compactContextBuffer;
         b.triggerMessages = this.triggerMessages;
         b.triggerTokens = this.triggerTokens;
         b.triggerRatio = this.triggerRatio;
@@ -350,6 +353,15 @@ public class CompactionConfig {
         b.model = this.model;
         b.strategy = this.strategy;
         return b;
+    }
+
+    public boolean isCompactContextEnabled() {
+        return compactContextBuffer > 0;
+    }
+
+    int triggerTokensFor(boolean proactive) {
+        if (!proactive || triggerTokens <= 0) return triggerTokens;
+        return Math.max(1, triggerTokens - (int) (triggerTokens * compactContextBuffer));
     }
 
     /** Creates a copy with the supplied, already resolved token limits. */
@@ -456,6 +468,7 @@ public class CompactionConfig {
 
     public static class Builder {
 
+        private double compactContextBuffer;
         private int triggerMessages = 0;
         private int triggerTokens = 0;
         private double triggerRatio = DEFAULT_TRIGGER_RATIO;
@@ -476,6 +489,19 @@ public class CompactionConfig {
         /** Uses an optional policy before standard compaction; null preserves existing behavior. */
         public Builder strategy(ConversationCompactionStrategy strategy) {
             this.strategy = strategy;
+            return this;
+        }
+
+        /**
+         * Enables the Harness compact_context tool (off by default). A buffer of 0.2
+         * lowers the effective token trigger by 20% for that batch only (80,000 to 64,000).
+         * The automatic message-count trigger is unchanged.
+         */
+        public Builder enableCompactContext(double bufferRatio) {
+            if (!(bufferRatio > 0 && bufferRatio < 1)) {
+                throw new IllegalArgumentException("bufferRatio must be between 0 and 1 exclusive");
+            }
+            compactContextBuffer = bufferRatio;
             return this;
         }
 

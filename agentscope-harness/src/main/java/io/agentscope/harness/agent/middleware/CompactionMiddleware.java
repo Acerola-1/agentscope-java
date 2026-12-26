@@ -43,6 +43,7 @@ import io.agentscope.harness.agent.context.LearnedContextWindows;
 import io.agentscope.harness.agent.filesystem.AbstractFilesystem;
 import io.agentscope.harness.agent.journal.WorkspaceThreadJournalStore;
 import io.agentscope.harness.agent.memory.MemoryFlushManager;
+import io.agentscope.harness.agent.memory.compaction.CompactContextTool;
 import io.agentscope.harness.agent.memory.compaction.CompactionConfig;
 import io.agentscope.harness.agent.memory.compaction.ConversationCompactor;
 import io.agentscope.harness.agent.memory.compaction.TokenCounterUtil;
@@ -538,8 +539,25 @@ public class CompactionMiddleware implements HarnessRuntimeMiddleware {
                                     : rc.getSessionId() != null && !rc.getSessionId().isBlank()
                                             ? rc.getSessionId()
                                             : "default";
-                    return ContextImageOffloader.cap(
-                                    conversation, effective.getMaxImages(), filesystem, rc)
+                    var batch =
+                            effective.isCompactContextEnabled()
+                                    ? CompactContextTool.currentBatch(canonical, canCommit)
+                                    : CompactContextTool.Batch.NONE;
+                    // With no auxiliary model call, the first before_model checkpoint would
+                    // otherwise record only the settled receipt. Stage the real tool results first.
+                    if (batch != CompactContextTool.Batch.NONE) {
+                        var recorder = InvocationRecorder.from(rc);
+                        if (recorder != null) {
+                            AgentState state = RuntimeContext.resolveAgentState(rc, agent);
+                            if (state != null)
+                                recorder.captureState(state, "before_compact_context");
+                        }
+                    }
+                    // On a divergent request, only the matched receipt may change in history.
+                    List<Msg> view = batch.failProjectedIfUncommittable(conversation);
+                    List<Msg> durable = batch.failIfUncommittable(canonical);
+                    // Cap before the shared compactor decides what to preserve or summarize.
+                    return ContextImageOffloader.cap(view, effective.getMaxImages(), filesystem, rc)
                             .flatMap(
                                     retained ->
                                             compactor
@@ -548,7 +566,8 @@ public class CompactionMiddleware implements HarnessRuntimeMiddleware {
                                                             retained,
                                                             effective,
                                                             historyAgentId,
-                                                            historySessionId)
+                                                            historySessionId,
+                                                            batch)
                                                     .onErrorResume(
                                                             error -> {
                                                                 if (ExceptionUtils
@@ -585,7 +604,7 @@ public class CompactionMiddleware implements HarnessRuntimeMiddleware {
                                                                                 input.model()),
                                                                         canCommit
                                                                                 ? compacted
-                                                                                : canonical);
+                                                                                : durable);
                                                             }));
                 });
     }
